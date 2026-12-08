@@ -43,7 +43,7 @@ In `game/` (details in `game/README.md`):
   - Enemy health bar appears on damage, fades 2 s after the last hit.
   - Every entity flashes white when damaged; hit stagger kept (Hit_A, 0.35 s enemies / 0.3 s players), replayed on back-to-back hits.
   - Player attack is a horizontal slice (`1H_Melee_Attack_Slice_Horizontal`). Its hitbox is a **sweep** that follows the sword: the blade's angle over time was sampled from the animation (wind-up to 0.20 s, sweep from +63° to −79° by 0.40 s). The blue trail on the ground grows with the blade, and the host hits each enemy within 2.6 m at the moment the blade passes its angle (enemies within 0.8 m are hit mid-swing).
-  - Enemy attacks show their real hitbox as a red zone during the 0.35 s wind-up (range 2.3 m, ±73°, plus 0.6 m all-round). Enemy hits now use that zone and can hit every player inside it.
+  - Enemy attacks show their real hitbox as a red zone at the moment of impact (after the 0.35 s wind-up; nothing is drawn before the hit) (range 2.3 m, ±73°, plus 0.6 m all-round). Enemy hits now use that zone and can hit every player inside it.
   - Dodge shortened from 4.8 m to 2.4 m (12 m/s for 0.2 s).
   - Fixed: one-shot animations (death, attack) replaying 2–3 times.
   - Fixed: players and enemies spawning inside walls, pillars, props or rubble. Every collision box (and rubble floor tile) is recorded as a blocked footprint; spawn points are only taken from clear spots, with a nearest-clear-spot fallback.

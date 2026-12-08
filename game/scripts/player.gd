@@ -238,9 +238,9 @@ func _process(delta: float) -> void:
 	var from := SWING_CURVE[0][1] as float
 	var to := swing_angle_at(_swing_t)
 	if _swing_t < swing_start():
-		# Wind-up: a very faint preview of the whole sweep.
-		to = SWING_CURVE[-1][1]
-		_arc_mat.albedo_color.a = 0.06
+		# Wind-up: nothing is drawn until the blade starts its sweep.
+		(_arc.mesh as ImmediateMesh).clear_surfaces()
+		return
 	elif _swing_t <= swing_end():
 		_arc_mat.albedo_color.a = 0.42
 	else:

@@ -30,4 +30,5 @@ All decisions made 2026-12-08 unless noted. Newest last.
 | 24 | Host/join leads to a **lobby with level select**; the test arena becomes the **Practice room** for tuning mechanics (2026-12-09) | User request | Current |
 | 26 | Combat readability first: damage-triggered enemy HP bars (2 s fade), white hit flash on all entities, visible player and enemy hitboxes, shorter dodge (2.4 m), keep stagger | User request after playtest ("combat is a bit meh, no indicators") | Current |
 | 27 | Sword hitbox is a **sweep synced to the slice animation** (sampled blade angle over time); hits land when the blade passes an enemy. Spawns avoid all obstacles | User asked for the hitbox to follow the swing and reported spawns inside objects | Current |
+| 28 | No pre-hit hitbox preview: player trail starts with the blade's sweep, enemy zone appears only at impact | User request | Current |
 | 25 | Lobby is a walkable **3D tavern**, not a menu; level select happens at the **War Table** (host, E key) | User wanted a tavern lobby | Current |

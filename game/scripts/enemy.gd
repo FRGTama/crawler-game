@@ -1,6 +1,6 @@
 extends CharacterBody3D
 ## Skeleton enemy. The host runs the AI; other peers only show the replicated state.
-## Attacks are telegraphed: a red zone (the real hitbox) appears during the wind-up.
+## Attacks show their real hitbox as a red zone at the moment of impact (nothing during the wind-up).
 
 const FX := preload("res://scripts/combat_fx.gd")
 const HEALTH_BAR := preload("res://scripts/health_bar.gd")
@@ -35,7 +35,7 @@ var hp: int = 40:
 		if took_damage and _health_bar and hp < max_hp:
 			_on_damaged()
 var anim_name: StringName = &"Spawn_Ground"
-var attack_seq: int = 0:
+var attack_seq: int = 0:  # replicated: restarts the swing and shows the impact zone on every peer
 	set(value):
 		attack_seq = value
 		if is_node_ready() and value > 0:
@@ -108,12 +108,14 @@ func _show_telegraph() -> void:
 	var mat: StandardMaterial3D = _zone.material_override
 	if _zone_tween and _zone_tween.is_valid():
 		_zone_tween.kill()
-	_zone.visible = true
-	mat.albedo_color.a = 0.12
+	_zone.visible = false
+	mat.albedo_color.a = 0.0
+	# Nothing during the wind-up: the zone appears only at the moment of impact, then fades.
 	_zone_tween = create_tween()
-	_zone_tween.tween_property(mat, "albedo_color:a", 0.35, ATTACK_HIT_DELAY)   # wind-up
-	_zone_tween.tween_property(mat, "albedo_color:a", 0.6, 0.04)                # impact
-	_zone_tween.tween_property(mat, "albedo_color:a", 0.0, 0.25)                # fade
+	_zone_tween.tween_interval(ATTACK_HIT_DELAY)
+	_zone_tween.tween_callback(func() -> void: _zone.visible = true)
+	_zone_tween.tween_property(mat, "albedo_color:a", 0.5, 0.03)
+	_zone_tween.tween_property(mat, "albedo_color:a", 0.0, 0.25)
 	_zone_tween.tween_callback(func() -> void: _zone.visible = false)
 	# Restart the attack animation on every peer, even if the last swing used the same one.
 	if _anim and _anim.has_animation(KINDS[kind][5]):
