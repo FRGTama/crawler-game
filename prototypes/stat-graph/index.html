@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stat Graph Prototype</title>
+<meta name="claude:search" content="Interactive prototype of a web-shaped passive skill tree for a co-op dungeon crawler, inspired by Path of Exile. Pick an origin, level up, and click nodes to allocate points; taking a branch gate locks the other branches. A dark stone-and-gold fantasy skill tree with a side panel of stats and keystones.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Alegreya+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a game's own skill screen, focused and atmospheric
+   IDEA: the passive tree screen of an ARPG, lit by torchlight
+   PICTURE: the radial web graph itself, large, clickable
+   COLOUR+TYPE: stone black, gold lines, gem colours per branch; Cinzel + Alegreya Sans
+   LAYOUT: graph left/top, control panel right/below */
+:root{color-scheme:dark;--bg:#14110f;--panel:#1f1a16;--line:#3a312a;--ink:#efe6d6;--mute:#a99c88;--gold:#d9a646;--arc:#5d8dff;--mig:#e2553f;--fin:#3fc07f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(ellipse at 40% 30%,#241d18,var(--bg) 70%) fixed;color:var(--ink);font:16px/1.5 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Cinzel,serif;font-weight:700;margin:0;line-height:1.1;text-wrap:balance}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{padding:20px max(4vw,16px) 6px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;justify-content:space-between}
+.top h1{font-size:clamp(24px,3.4vw,36px);color:var(--gold)}
+.top p{margin:0;color:var(--mute);font-size:14px}
+.top a{color:var(--gold)}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;padding:10px max(4vw,16px) 32px;max-width:1400px;margin:auto}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.fig{position:relative;aspect-ratio:1;max-height:calc(100vh - 110px);width:100%;margin:auto}
+.fig svg{position:absolute;inset:0;width:100%;height:100%;touch-action:manipulation}
+.e{stroke:var(--line);stroke-width:4}.e.on{stroke:var(--gold);stroke-width:6}
+.n{cursor:pointer;transition:transform .15s}
+.n .b{fill:#2a2420;stroke:#5a4d40;stroke-width:3}
+.n.on .b{stroke:var(--gold);stroke-width:4}
+.n.av .b{stroke:var(--gold);stroke-dasharray:6 4;animation:spin 6s linear infinite}
+.n.lk{opacity:.28;cursor:not-allowed}
+.n.sel .b{stroke:#fff;stroke-width:5}
+@keyframes spin{to{stroke-dashoffset:-60}}
+.lbl{font:700 26px Cinzel,serif;fill:var(--mute);text-anchor:middle;pointer-events:none}
+.lbl.br{font-size:32px}
+</style>
+<header class="top">
+  <h1>Stat graph prototype</h1>
+  <p>Click nodes to allocate or refund. Names and numbers are placeholders. <a href="https://claude.ai/artifact/YbpHcXnA61XKCM5Kk2ggFr">Design board</a></p>
+</header>
+<main class="wrap">
+  <div class="fig"><svg id="g" viewBox="-660 -660 1320 1320" role="img" aria-label="Passive stat graph"></svg></div>
+<style>
+.side{display:flex;flex-direction:column;gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.card h2{font-size:16px;color:var(--gold);margin-bottom:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:40px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:#2a2420}
+.chip[aria-pressed=true]{border-color:var(--gold);background:#3a2e1d;color:#fff}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:36px}
+.step{display:flex;align-items:center;gap:6px}
+.step button{width:36px;height:36px;border-radius:8px;border:1px solid var(--line);background:#2a2420}
+.step b{min-width:28px;text-align:center;font-variant-numeric:tabular-nums}
+.big{font:700 28px Cinzel,serif;color:var(--gold);font-variant-numeric:tabular-nums}
+.mute{color:var(--mute);font-size:14px}
+ul.stats{list-style:none;margin:0;padding:0;font-size:15px}
+ul.stats li{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:3px 0}
+ul.stats li span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap}
+.insp h3{margin:0 0 4px;font-size:17px}
+.reset{min-height:40px;border-radius:8px;border:1px solid var(--line);background:#2a2420;padding:6px 14px}
+.msg{color:var(--mig);font-size:14px;min-height:1.2em;margin-top:6px}
+</style>
+  <aside class="side">
+    <section class="card">
+      <h2>Origin</h2>
+      <div class="chips" id="origins"></div>
+      <p class="mute" id="oDesc"></p>
+    </section>
+    <section class="card">
+      <div class="row"><span>Level</span><span class="step"><button type="button" id="lvDn" aria-label="Level down">−</button><b id="lv">10</b><button type="button" id="lvUp" aria-label="Level up">+</button></span></div>
+      <div class="row"><span>Graph points left</span><span class="big" id="pts">0</span></div>
+      <div class="row"><span>Branch lock</span><span class="chips"><button type="button" class="chip" id="mStrict" aria-pressed="true">1 branch</button><button type="button" class="chip" id="mHybrid" aria-pressed="false">2 branches</button></span></div>
+      <div class="msg" id="msg" role="status"></div>
+      <button type="button" class="reset" id="reset">Reset tree</button>
+    </section>
+    <section class="card insp" id="insp"><h3>Inspect</h3><p class="mute">Hover or tap a node.</p></section>
+    <section class="card">
+      <h2>Free stat points <span class="mute" id="fLeft"></span></h2>
+      <div id="free"></div>
+    </section>
+    <section class="card">
+      <h2>Totals</h2>
+      <ul class="stats" id="tot"></ul>
+      <h2 style="margin-top:12px">Keystones</h2>
+      <p class="mute" id="keys">None yet.</p>
+    </section>
+  </aside>
+</main>
+<script>
+{
+const LBL={hp:['Max HP',''],mana:['Mana',''],armor:['Armor',''],dmg:['Damage','%'],crit:['Crit chance','%'],speed:['Move speed','%'],carry:['Carry weight','%'],heal:['Healing','%'],gold:['Gold from loot','%'],undead:['Undead damage','%'],light:['Light radius','%'],fire:['Fire damage','%'],cast:['Cast speed','%'],cold:['Cold damage','%'],chill:['Chill duration','%'],minion:['Minion damage','%'],minionhp:['Minion HP','%'],melee:['Melee damage','%'],aspd:['Attack speed','%'],block:['Block chance','%'],stealth:['Stealth','%'],bow:['Bow damage','%'],range:['Range','%'],parry:['Parry chance','%'],aura:['Party damage aura','%'],spell:['Spell damage','%']};
+const BASE={hp:100,mana:50,crit:5,speed:100};
+const ORIG=[
+ {n:'Monk',ring:9,st:{mana:20,heal:10,armor:-5},d:'+20 mana, +10% healing, −5 armor. Starts near Arcane.'},
+ {n:'Grave-digger',ring:1,st:{undead:15,light:-20},d:'+15% undead damage, sees in the dark, −20% light radius.'},
+ {n:'Hunter',ring:3,st:{crit:5,hp:-15},d:'+5% crit, −15 max HP. Starts near Finesse.'},
+ {n:'Deserter',ring:5,st:{dmg:8,gold:-15},d:'+8% damage, −15% gold from loot.'},
+ {n:'Miner',ring:7,st:{carry:20,speed:-5},d:'+20% carry weight, −5% move speed. Starts near Might.'}];
+const RING=[['+10 max HP',{hp:10}],['+4% damage',{dmg:4}],['+8 mana',{mana:8}],['+3 armor',{armor:3}],['+2% move speed',{speed:2}]];
+const BR=[
+ {id:'arc',n:'Arcane',a:-90,c:'var(--arc)',gs:{mana:15},ap:[{spell:5},{mana:10}],subs:[
+  {n:'Pyromancer',s:['fire',8],s2:['cast',4],f:['Kindling',{fire:12,cast:3}],k:['Inferno','Burning spreads to nearby enemies. You take 10% of burn damage.',{fire:20}]},
+  {n:'Frost Witch',s:['cold',8],s2:['chill',10],f:['Hoarfrost',{cold:12,chill:10}],k:['Absolute Zero','Crits freeze enemies. −25% cast speed.',{cast:-25}]},
+  {n:'Summoner',s:['minion',10],s2:['minionhp',10],f:['Grave Pact',{minion:12,minionhp:12}],k:['Bone Legion','+2 skeletons. Your own damage −30%.',{minion:30,dmg:-30}]}]},
+ {id:'fin',n:'Finesse',a:30,c:'var(--fin)',gs:{crit:3},ap:[{crit:2},{speed:3}],subs:[
+  {n:'Assassin',s:['crit',3],s2:['stealth',10],f:['Shadowstep',{stealth:15,crit:2}],k:['Ambush','First hit from stealth always crits. −20 max HP.',{hp:-20}]},
+  {n:'Ranger',s:['bow',8],s2:['range',8],f:['Quick Draw',{bow:10,aspd:4}],k:['Eagle Eye','+50% range. −30% melee damage.',{range:50,melee:-30}]},
+  {n:'Duelist',s:['parry',4],s2:['aspd',4],f:['Footwork',{parry:5,speed:3}],k:['Riposte','Parrying counters for 150% damage. −15 max HP.',{hp:-15}]}]},
+ {id:'mig',n:'Might',a:150,c:'var(--mig)',gs:{hp:20},ap:[{hp:12},{armor:4}],subs:[
+  {n:'Berserker',s:['melee',8],s2:['aspd',4],f:['Bloodlust',{melee:12,hp:-5}],k:['Blood Rage','Below 50% HP: +40% damage. Potions heal half.',{}]},
+  {n:'Guardian',s:['armor',6],s2:['block',3],f:['Shield Wall',{block:5,armor:8}],k:['Bulwark','No dodge roll. +30% block, taunts nearby enemies.',{block:30}]},
+  {n:'Warlord',s:['aura',5],s2:['hp',10],f:['Rally',{aura:6,hp:10}],k:['War Banner','Plant a banner: allies nearby +15% damage. −10% move speed.',{speed:-10}]}]}];
+const FREE=[['STR','+1% melee damage, +2% carry',{melee:1,carry:2}],['DEX','+0.5% crit, +0.5% move speed',{crit:.5,speed:.5}],['INT','+3 mana',{mana:3}],['VIT','+6 max HP',{hp:6}]];
+const fmt=(k,v)=>{const[l,u]=LBL[k]||[k,''];return(v>0?'+':'')+v+(u==='%'?'%':'')+' '+(u==='%'?l.toLowerCase():l)};
+const desc=st=>Object.entries(st).map(([k,v])=>fmt(k,v)).join(', ');
+const P=(r,a)=>[r*Math.cos(a*Math.PI/180),r*Math.sin(a*Math.PI/180)];
+const N=[],E=[],adj={};
+const add=(o)=>{o.id=N.length;N.push(o);adj[o.id]=[];return o.id};
+const link=(a,b)=>{E.push([a,b]);adj[a].push(b);adj[b].push(a)};
+const ring=[];
+for(let k=0;k<10;k++){const a=-72+36*k,[x,y]=P(150,a),r=RING[k%5];ring.push(add({t:'ring',x,y,a,name:'Core node',st:r[1]}))}
+for(let k=0;k<10;k++)link(ring[k],ring[(k+1)%10]);
+const gates=[],keys=[];
+BR.forEach((b,bi)=>{
+ const[gx,gy]=P(240,b.a);const g=add({t:'gate',x:gx,y:gy,br:bi,name:'Gate of '+b.n,st:b.gs});gates.push(g);b.gate=g;
+ ring.map(id=>[id,Math.abs(((N[id].a-b.a+540)%360)-180)]).sort((p,q)=>p[1]-q[1]).slice(0,2).forEach(([id])=>link(id,g));
+ // approach web: 4 nodes fanning out from the gate, linked side by side
+ const apA=[-27,-9,9,27],ap=apA.map((o,i)=>{const[x,y]=P(310,b.a+o);return add({t:'ap',x,y,br:bi,name:b.n+' approach',st:b.ap[i%2]})});
+ link(g,ap[1]);link(g,ap[2]);for(let i=0;i<3;i++)link(ap[i],ap[i+1]);
+ const offs=[-36,0,36],near=[[0,1],[1,2],[2,3]],paths=[];
+ b.subs.forEach((s,si)=>{
+  const a=b.a+offs[si],path=[];
+  [385,450,515].forEach((r,i)=>{const[x,y]=P(r,a),[sk,sv]=i===1?s.s2:s.s;const id=add({t:'node',x,y,br:bi,sub:s.n,name:s.n,st:{[sk]:sv}});if(i)link(path[i-1],id);path.push(id)});
+  near[si].forEach(k=>link(ap[k],path[0]));
+  // fork: alternate route path0 -> notable -> path2
+  const fo=si===0?-10:10,[fx,fy]=P(450,a+fo),f=add({t:'fork',x:fx,y:fy,br:bi,sub:s.n,name:s.f[0],st:s.f[1]});link(path[0],f);link(f,path[2]);
+  const[kx,ky]=P(585,a);const kid=add({t:'key',x:kx,y:ky,br:bi,sub:s.n,name:s.k[0],kd:s.k[1],st:s.k[2]});link(path[2],kid);keys.push(kid);
+  paths.push(path);s.lab=P(638,a);
+ });
+ for(let i=0;i+1<paths.length;i++)link(paths[i][2],paths[i+1][2]);
+});
+let origin=0,level=10,hybrid=false,sel=null,alloc=new Set([ring[ORIG[0].ring]]),free={STR:0,DEX:0,INT:0,VIT:0};
+const $=id=>document.getElementById(id);
+const start=()=>ring[ORIG[origin].ring];
+const ptsTotal=()=>level+1,ptsLeft=()=>ptsTotal()-(alloc.size-1);
+const freeTotal=()=>(level-1)*3,freeLeft=()=>freeTotal()-Object.values(free).reduce((a,b)=>a+b,0);
+const takenGates=()=>gates.filter(g=>alloc.has(g));
+const gateOk=g=>takenGates().length<(hybrid?2:1);
+const canAlloc=id=>!alloc.has(id)&&ptsLeft()>0&&adj[id].some(n=>alloc.has(n))&&(N[id].t!=='gate'||gateOk(id));
+const lockedNode=id=>{const n=N[id];if(alloc.has(id))return false;if(n.t==='gate')return!gateOk(id);if(n.br!==undefined)return!alloc.has(BR[n.br].gate)&&!gateOk(BR[n.br].gate);return false};
+function canRefund(id){if(!alloc.has(id)||id===start())return false;const seen=new Set([start()]),q=[start()];while(q.length){const c=q.pop();for(const n of adj[c])if(n!==id&&alloc.has(n)&&!seen.has(n)){seen.add(n);q.push(n)}}return seen.size===alloc.size-1}
+const say=t=>{$('msg').textContent=t};
+function shape(n){
+ if(n.t==='gate')return`<rect class="b" x="-20" y="-20" width="40" height="40" transform="rotate(45)"/>`;
+ if(n.t==='key')return`<circle class="b" r="24"/><circle r="12" fill="${n.c||'#5a4d40'}" opacity=".9"/>`;
+ return`<circle class="b" r="${n.t==='ring'?14:11}"/>`;
+}
+function draw(){
+ const svg=$('g');let h='';
+ for(const[a,b]of E){const A=N[a],B=N[b];h+=`<line class="e${alloc.has(a)&&alloc.has(b)?' on':''}" x1="${A.x}" y1="${A.y}" x2="${B.x}" y2="${B.y}"/>`}
+ BR.forEach(b=>{const[x,y]=P(185,b.a+(b.a===-90?0:0));const[lx,ly]=P(300,b.a);h+=`<text class="lbl br" x="${P(255,b.a)[0]+(b.a===-90?0:Math.cos(b.a*Math.PI/180)*0)}" y="${P(255,b.a)[1]+(b.a===-90?-38:44)}" style="fill:${b.c}">${b.n}</text>`;b.subs.forEach(s=>{h+=`<text class="lbl" x="${s.lab[0]}" y="${s.lab[1]+(s.lab[1]<0?-6:22)}">${s.n}</text>`})});
+ N.forEach(n=>{
+  const on=alloc.has(n.id),av=canAlloc(n.id),lk=lockedNode(n.id),col=n.br!==undefined?BR[n.br].c:'var(--gold)';
+  const fill=on?col:'#2a2420';
+  let inner=n.t==='gate'?`<rect class="b" x="-20" y="-20" width="40" height="40" transform="rotate(45)" style="fill:${fill}"/>`:n.t==='key'?`<circle class="b" r="26" style="fill:${on?col:'#2a2420'}"/><circle r="10" fill="${col}" opacity="${on?.4:.8}"/>`:`<circle class="b" r="${n.t==='ring'?14:n.t==='fork'?17:11}" style="fill:${fill}"/>`;
+  if(n.id===start())inner=`<circle r="30" fill="none" stroke="var(--gold)" stroke-width="3"/>`+inner;
+  h+=`<g class="n${on?' on':''}${av?' av':''}${lk?' lk':''}${sel===n.id?' sel':''}" data-id="${n.id}" transform="translate(${n.x} ${n.y})" tabindex="0" role="button" aria-label="${n.name}">${inner}</g>`;
+ });
+ svg.innerHTML=h;
+ $('pts').textContent=ptsLeft()+' / '+ptsTotal();
+ $('lv').textContent=level;
+ $('fLeft').textContent='('+freeLeft()+' left)';
+ $('free').innerHTML=FREE.map(([k,d])=>`<div class="row"><span>${k} <span class="mute">${d}</span></span><span class="step"><button type="button" data-f="${k}" data-d="-1" aria-label="${k} down">−</button><b>${free[k]}</b><button type="button" data-f="${k}" data-d="1" aria-label="${k} up">+</button></span></div>`).join('');
+ const T={...BASE};const addSt=st=>{for(const k in st)T[k]=(T[k]||0)+st[k]};
+ addSt(ORIG[origin].st);FREE.forEach(([k,,st])=>{for(const s in st)T[s]=(T[s]||0)+st[s]*free[k]});alloc.forEach(id=>addSt(N[id].st));
+ $('tot').innerHTML=Object.entries(T).filter(([,v])=>v).map(([k,v])=>{const[l,u]=LBL[k]||[k,''];const val=Math.round(v*10)/10;return`<li><span>${l}</span><span>${BASE[k]!==undefined||u===''?val:(val>0?'+':'')+val}${u}</span></li>`}).join('');
+ const ks=keys.filter(k=>alloc.has(k)).map(k=>`<b>${N[k].name}</b>: ${N[k].kd}`);
+ $('keys').innerHTML=ks.length?ks.join('<br>'):'None yet.';
+ $('origins').innerHTML=ORIG.map((o,i)=>`<button type="button" class="chip" data-o="${i}" aria-pressed="${i===origin}">${o.n}</button>`).join('');
+ $('oDesc').textContent=ORIG[origin].d;
+ $('mStrict').setAttribute('aria-pressed',!hybrid);$('mHybrid').setAttribute('aria-pressed',hybrid);
+}
+function inspect(id){
+ const n=N[id];sel=id;const br=n.br!==undefined?BR[n.br].n:'Core';
+ let state=alloc.has(id)?(id===start()?'Origin start':canRefund(id)?'Allocated — click to refund':'Allocated — other nodes depend on it'):canAlloc(id)?'Available — click to allocate':lockedNode(id)?'Locked by another gate':ptsLeft()<=0&&adj[id].some(x=>alloc.has(x))?'No points left':'Not connected yet';
+ const kind=n.t==='gate'?'Gate — taking it locks '+(hybrid?'branches beyond 2':'the other branches'):n.t==='key'?'Keystone · '+n.sub:n.t==='node'?n.sub+' node':n.t==='fork'?'Notable · '+n.sub+' (alternate route)':n.t==='ap'?'Approach node — leads into subclasses':'Core ring';
+ $('insp').innerHTML=`<h3></h3><p class="mute"></p><p></p><p class="mute"></p>`;
+ const ps=$('insp').querySelectorAll('h3,p');ps[0].textContent=n.name;ps[1].textContent=br+' · '+kind;ps[2].textContent=(n.kd?n.kd+' ':'')+(Object.keys(n.st).length?desc(n.st):'');ps[3].textContent=state;
+}
+function click(id){
+ say('');
+ if(canAlloc(id))alloc.add(id);
+ else if(canRefund(id))alloc.delete(id);
+ else if(lockedNode(id))say('Locked: you already committed to '+takenGates().map(g=>BR[N[g].br].n).join(' + ')+'.');
+ else if(!alloc.has(id)&&ptsLeft()<=0)say('No graph points left. Level up or refund.');
+ else if(alloc.has(id)&&id!==start())say('Refund the nodes further out first.');
+ draw();inspect(id);draw();
+}
+const svg=$('g');
+svg.addEventListener('click',e=>{const g=e.target.closest('.n');if(g)click(+g.dataset.id)});
+svg.addEventListener('keydown',e=>{const g=e.target.closest('.n');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();click(+g.dataset.id)}});
+svg.addEventListener('mouseover',e=>{const g=e.target.closest('.n');if(g&&+g.dataset.id!==sel){inspect(+g.dataset.id);draw()}});
+function resetTree(){alloc=new Set([start()]);sel=null;$('insp').innerHTML='<h3>Inspect</h3><p class="mute">Hover or tap a node.</p>'}
+$('origins').addEventListener('click',e=>{const b=e.target.closest('[data-o]');if(!b)return;origin=+b.dataset.o;resetTree();say('Origin changed: tree reset.');draw()});
+$('free').addEventListener('click',e=>{const b=e.target.closest('[data-f]');if(!b)return;const k=b.dataset.f,d=+b.dataset.d;if(d>0&&freeLeft()>0)free[k]++;if(d<0&&free[k]>0)free[k]--;draw()});
+$('lvUp').onclick=()=>{if(level<60)level++;draw()};
+$('lvDn').onclick=()=>{if(level<=1)return;if(ptsLeft()<=0){say('Refund a node before lowering level.');return}if(freeLeft()<=0&&freeTotal()>0){say('Remove a free stat point first.');return}level--;draw()};
+$('mStrict').onclick=()=>{if(hybrid&&takenGates().length>1){resetTree();say('Switched to 1 branch: tree reset.')}hybrid=false;draw()};
+$('mHybrid').onclick=()=>{hybrid=true;say('');draw()};
+$('reset').onclick=()=>{resetTree();free={STR:0,DEX:0,INT:0,VIT:0};say('');draw()};
+draw();
+}
+</script>
+</body>
+</html>

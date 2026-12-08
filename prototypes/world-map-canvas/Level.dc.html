@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Level generator</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#d9a646}a:hover{color:#f3d27a}
+.tile{position:absolute;border:0;padding:0;cursor:pointer;background:none;width:112px;height:56px}
+.tile:focus-visible{outline:3px solid #f3d27a;outline-offset:4px}
+.dia{position:absolute;inset:0;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%)}
+.ctl{min-width:44px;min-height:38px;border-radius:8px;border:1px solid #6b4e12;background:#2e241c;color:#efe4cc;font:700 14px 'Alegreya Sans',sans-serif;cursor:pointer;padding:0 10px}
+.ctl[aria-pressed=true]{background:#d9a646;color:#221a14;border-color:#d9a646}
+.ctl:focus-visible,input:focus-visible{outline:2px solid #f3d27a;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; font-family: 'Alegreya Sans', sans-serif; background: #221a14; color: #efe4cc; overflow: hidden">
+
+<div style="position: relative; width: 1040px; height: 900px; flex: none; background: {{ground}}">
+<div style="position: absolute; left: 28px; top: 24px; display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-family: Cinzel, serif; font-weight: 700; font-size: 30px; line-height: 1.05; color: #2b2118">{{title}}</h1>
+<p style="margin: 0; font-family: 'IM Fell English', serif; font-style: italic; font-size: 17px; color: #4a3a2c">{{subtitle}}</p>
+</div>
+<sc-for list="{{links}}" as="e" hint-placeholder-count="10">
+<div style="position: absolute; left: {{e.x}}px; top: {{e.y}}px; width: {{e.len}}px; height: 0; border-top: {{e.border}}; transform: rotate({{e.ang}}deg); transform-origin: 0 50%"></div>
+</sc-for>
+<sc-for list="{{tiles}}" as="t" hint-placeholder-count="10">
+<button type="button" class="tile" style="left: {{t.x}}px; top: {{t.y}}px; outline: {{t.ring}}; outline-offset: 6px; border-radius: 4px" onClick="{{t.pick}}" aria-label="{{t.aria}}">
+<span class="dia" style="top: 12px; bottom: -12px; background: {{t.side}}"></span>
+<span class="dia" style="background: {{t.top}}; border: 0"></span>
+<span style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; font-weight: 700; color: {{t.ink}}; pointer-events: none">
+<span style="font-size: 12px">{{t.role}}</span>
+<span style="font-size: 11px; opacity: .85">{{t.badge}}</span>
+</span>
+</button>
+</sc-for>
+<div style="position: absolute; left: 28px; right: 28px; top: 668px; display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 14px; color: #2b2118">Main path, in order</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: center">
+<sc-for list="{{strip}}" as="s" hint-placeholder-count="7">
+<span style="display: inline-flex; align-items: center; gap: 4px; font-size: 14px; color: #2b2118"><span style="background: {{s.top}}; color: {{s.ink}}; border: 1px solid #2b2118; border-radius: 6px; padding: 3px 8px; font-weight: 700">{{s.n}}. {{s.name}}</span><span style="color: #6b4e12">{{s.arrow}}</span></span>
+</sc-for>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 14px; color: #2b2118">
+<span style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px">Side branches:</span>
+<sc-for list="{{sideStrip}}" as="s" hint-placeholder-count="2"><span style="background: {{s.top}}; color: {{s.ink}}; border: 1px dashed #2b2118; border-radius: 6px; padding: 3px 8px; font-weight: 700">{{s.name}}</span></sc-for>
+</div>
+</div>
+</div>
+
+<aside style="width: 400px; flex: none; height: 900px; box-sizing: border-box; padding: 24px 26px 20px; display: flex; flex-direction: column; gap: 14px; border-left: 4px solid #6b4e12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0; font-family: Cinzel, serif; font-weight: 700; font-size: 23px; color: #f3e6c4">Level generator</h2>
+<p style="margin: 0; font-size: 14px; color: #b9a987; line-height: 1.4">Hand-made chunks stitched from the site's seed. Shown in isometric, as the party would see the level from above.</p>
+</div>
+<div style="display: flex; gap: 8px">
+<label for="lseed" style="position: absolute; left: -9999px">Level seed</label>
+<input id="lseed" value="{{seed}}" onInput="{{setSeed}}" aria-label="Level seed" style="flex: 1; min-width: 0; height: 38px; box-sizing: border-box; border-radius: 8px; border: 1px solid #6b4e12; background: #171210; color: #efe4cc; font: 16px 'Alegreya Sans', sans-serif; padding: 0 12px">
+<button type="button" class="ctl" onClick="{{reroll}}">New level</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #d9a646">Site type</div>
+<div style="display: flex; gap: 6px; flex-wrap: wrap"><sc-for list="{{kinds}}" as="k" hint-placeholder-count="4"><button type="button" class="ctl" aria-pressed="{{k.on}}" onClick="{{k.pick}}">{{k.label}}</button></sc-for></div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #d9a646">Region</div>
+<div style="display: flex; gap: 6px; flex-wrap: wrap"><sc-for list="{{regions}}" as="r" hint-placeholder-count="3"><button type="button" class="ctl" aria-pressed="{{r.on}}" onClick="{{r.pick}}">{{r.label}}</button></sc-for></div>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; font-size: 15px">
+<span>Party size</span>
+<span style="display: flex; align-items: center; gap: 6px"><button type="button" class="ctl" style="min-width: 36px; min-height: 34px; padding: 0" onClick="{{lessP}}" aria-label="Fewer players">−</button><b style="min-width: 24px; text-align: center">{{party}}</b><button type="button" class="ctl" style="min-width: 36px; min-height: 34px; padding: 0" onClick="{{moreP}}" aria-label="More players">+</button></span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+<sc-for list="{{stats}}" as="s" hint-placeholder-count="4"><div style="background: #2e241c; border-radius: 8px; padding: 8px 10px"><div style="font-size: 12px; color: #b9a987">{{s.k}}</div><div style="font-family: Cinzel, serif; font-weight: 700; font-size: 19px; color: #f3e6c4">{{s.v}}</div></div></sc-for>
+</div>
+<div style="font-size: 14px; color: #e3d7bd; background: #2e241c; border-radius: 8px; padding: 10px 12px; line-height: 1.4; min-height: 58px">{{selText}}</div>
+<div style="display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: #d8ccb0; line-height: 1.35; border-top: 1px solid #4a3a2c; padding-top: 10px; margin-top: auto">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #d9a646">How it builds</div>
+<div>1. Walk a main path across the grid, never overlapping</div>
+<div>2. Branch 1–2 side chunks off it (loot, secret)</div>
+<div>3. Fill each slot with a region chunk that fits its doors</div>
+<div>4. Spend a threat budget per chunk, scaled by party and region</div>
+<div>5. Entry and mid-way checkpoint = retreat points</div>
+</div>
+</aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { seed: 'fen-chapel', kind: 0, region: 0, party: 4, sel: null }; }
+  gen(seed, kind, region) {
+    const key = seed + '|' + kind + '|' + region;
+    if (this._key === key) return this._m;
+    let h = 1779033703 ^ key.length;
+    for (let i = 0; i < key.length; i++) { h = Math.imul(h ^ key.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    let a = h >>> 0;
+    const rnd = () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const N = 7, LEN = [6, 7, 4, 8][kind], SIDES = [2, 1, 1, 2][kind];
+    const free = (c, used) => c[0] >= 0 && c[1] >= 0 && c[0] < N && c[1] < N && !used.has(c[0] + ',' + c[1]);
+    const DIRS = [[1, 0], [0, 1], [0, -1], [-1, 0]];
+    let path = null;
+    for (let tries = 0; tries < 60 && !path; tries++) {
+      const p = [[0, Math.floor(rnd() * N)]], used = new Set([p[0].join(',')]);
+      while (p.length < LEN) {
+        const [x, y] = p[p.length - 1];
+        const opts = DIRS.map(([dx, dy]) => [x + dx, y + dy]).filter((c) => free(c, used));
+        if (!opts.length) break;
+        opts.sort((u, v) => (v[0] - u[0]) * 0.8 + (rnd() - 0.5) * 2);
+        const c = rnd() < 0.55 && opts.find((o) => o[0] > x) ? opts.find((o) => o[0] > x) : opts[Math.floor(rnd() * opts.length)];
+        p.push(c); used.add(c.join(','));
+      }
+      if (p.length === LEN) path = p;
+    }
+    const used = new Set(path.map((c) => c.join(',')));
+    const chunks = path.map((c, i) => ({ id: 'c' + i, gx: c[0], gy: c[1], main: true, i }));
+    const links = [];
+    for (let i = 1; i < chunks.length; i++) links.push([chunks[i - 1], chunks[i], true]);
+    let sidesMade = 0;
+    for (let t = 0; t < 40 && sidesMade < SIDES; t++) {
+      const from = chunks[1 + Math.floor(rnd() * (LEN - 2))];
+      const opts = DIRS.map(([dx, dy]) => [from.gx + dx, from.gy + dy]).filter((c) => free(c, used));
+      if (!opts.length) continue;
+      const c = opts[Math.floor(rnd() * opts.length)];
+      used.add(c.join(','));
+      const s = { id: 's' + sidesMade, gx: c[0], gy: c[1], main: false, side: sidesMade };
+      chunks.push(s); links.push([from, s, false]); sidesMade++;
+    }
+    const mains = chunks.filter((c) => c.main);
+    mains[0].role = 'entry';
+    const endRole = ['exit', 'boss', rnd() < 0.5 ? 'shrine' : 'hiddenboss', 'finalboss'][kind];
+    mains[LEN - 1].role = endRole;
+    const mid = Math.floor((LEN - 1) / 2);
+    if (LEN >= 6) mains[mid].role = 'checkpoint';
+    let prev = '';
+    mains.forEach((c) => {
+      if (c.role) { prev = c.role; return; }
+      const pool = [['corridor', 40], ['ambush', 30], ['arena', 30], ['open', 18]].filter(([r]) => r !== prev && !(r === 'arena' && prev === 'open') && !(r === 'open' && prev === 'arena'));
+      const tot = pool.reduce((s, x) => s + x[1], 0); let x = rnd() * tot, r = pool[0][0];
+      for (const [k, w] of pool) { x -= w; if (x < 0) { r = k; break; } }
+      c.role = r; prev = r;
+    });
+    if (!mains.some((c) => c.role === 'arena') && LEN > 3) { const cand = mains.filter((c) => ['corridor', 'ambush', 'open'].includes(c.role)); if (cand.length) cand[Math.floor(rnd() * cand.length)].role = 'arena'; }
+    chunks.filter((c) => !c.main).forEach((c, i) => { c.role = i === 0 ? 'loot' : 'secret'; });
+    const LIB = [
+      { entry: ['Ash road camp'], corridor: ['Ash road', 'Charred hedgerow', 'Sunken lane'], ambush: ['Collapsed barn', 'Burned orchard'], arena: ['Ruined watchtower yard', 'Mill square'], open: ['Wheat field battlefield', 'Burned pasture'], checkpoint: ['Wayside shrine'], loot: ['Abandoned granary'], secret: ['Smuggler cellar'], exit: ['March gate'], boss: ['Fort courtyard'], shrine: ['Ember shrine'], hiddenboss: ['Collapsed mine shaft'], finalboss: ['Fort keep'] },
+      { entry: ['Ferry landing'], corridor: ['Bog causeway', 'Reed maze', 'Plank walk'], ambush: ['Fisher huts', 'Drowned grove'], arena: ['Flooded mill floor', 'Chapel yard'], open: ['Mire clearing', 'Tidal flats'], checkpoint: ['Lantern buoy'], loot: ['Sunken cart'], secret: ['Eel grotto'], exit: ['Sluice gate'], boss: ['Keep cistern'], shrine: ['Drowned saint'], hiddenboss: ['Abbey undercroft'], finalboss: ['Saltmere hall'] },
+      { entry: ['Kingsroad camp'], corridor: ['Burned street', 'Crypt hall', 'Barracks row'], ambush: ['Tannery alleys', 'Collapsed bridge'], arena: ['Cathedral nave', 'Gatehouse yard'], open: ['Market square', 'Parade ground'], checkpoint: ['Loyalist safehouse'], loot: ['Royal armoury'], secret: ['Bell tower'], exit: ['Inner gate'], boss: ['Herald’s court'], shrine: ['Fallen king’s altar'], hiddenboss: ['Ossuary'], finalboss: ['Throne room'] }
+    ][region];
+    chunks.forEach((c) => { const L = LIB[c.role]; c.name = L[Math.floor(rnd() * L.length)]; });
+    this._key = key; this._m = { chunks, links, endRole };
+    return this._m;
+  }
+  renderVals() {
+    const st = this.state;
+    const KIND = ['Level', 'Mini boss', 'Mystery', 'Final boss'];
+    const REG = [{ l: 'Ashen', n: 'The Ashen March', g: '#e3d6b4' }, { l: 'Drowned', n: 'The Drowned Vale', g: '#d6d6c0' }, { l: 'Hollow', n: 'The Hollow Crown', g: '#d9c9ae' }];
+    const m = this.gen(st.seed || 'fen-chapel', st.kind, st.region);
+    const C = { entry: ['#c9962e', '#8a6516', '#2b2118', 'Entry'], checkpoint: ['#c9962e', '#8a6516', '#2b2118', 'Checkpoint'], corridor: ['#efe4c8', '#b5a684', '#2b2118', 'Corridor'], ambush: ['#dcb98d', '#a07f55', '#2b2118', 'Ambush'], arena: ['#c98a5e', '#8f5c37', '#221a14', 'Arena'], open: ['#b8c48f', '#7f8a5c', '#221a14', 'Open field'], loot: ['#a8743c', '#6e4a22', '#f3e6c4', 'Loot'], secret: ['#9c968a', '#6a655c', '#f3e6c4', 'Secret'], exit: ['#5c6f4a', '#3b4a2f', '#f3e6c4', 'Exit'], boss: ['#8e1f1f', '#5c1212', '#f3e6c4', 'Mini boss'], shrine: ['#6b5aa0', '#463a6b', '#f3e6c4', 'Perk shrine'], hiddenboss: ['#8e1f1f', '#5c1212', '#f3e6c4', 'Hidden boss'], finalboss: ['#5c1212', '#3a0b0b', '#f3d27a', 'Final boss'] };
+    const BASE = { entry: 0, checkpoint: 0, corridor: 2, ambush: 4, arena: 6, open: 5, loot: 2, secret: 3, exit: 1, boss: 12, shrine: 0, hiddenboss: 14, finalboss: 20 };
+    const mult = [1, 1.3, 1.6][st.region] * (0.6 + 0.2 * st.party);
+    const threat = (r) => Math.round(BASE[r] * mult);
+    const W = 140, H = 70, OX = 520, OY = 150;
+    const pos = (c) => ({ x: OX + (c.gx - c.gy) * W / 2, y: OY + (c.gx + c.gy) * H / 2 });
+    const order = m.chunks.slice().sort((p, q) => (p.gx + p.gy) - (q.gx + q.gy));
+    const tiles = order.map((c) => {
+      const p = pos(c), col = C[c.role], tr = threat(c.role), retreat = c.role === 'entry' || c.role === 'checkpoint';
+      return { x: p.x - 56, y: p.y - 28, top: col[0], side: col[1], ink: col[2], role: col[3], badge: retreat ? 'retreat point' : tr ? 'threat ' + tr : 'no enemies',
+        ring: st.sel === c.id ? '3px solid #221a14' : 'none', aria: col[3] + ': ' + c.name, pick: () => this.setState({ sel: c.id }) };
+    });
+    const links = m.links.map(([p0, q0, main]) => { const p = pos(p0), q = pos(q0), dx = q.x - p.x, dy = q.y - p.y; return { x: p.x, y: p.y + 6, len: Math.hypot(dx, dy), ang: Math.atan2(dy, dx) * 180 / Math.PI, border: main ? '8px solid #a87a1e' : '5px dashed #4a3a2c' }; });
+    const mains = m.chunks.filter((c) => c.main), sides = m.chunks.filter((c) => !c.main);
+    const strip = mains.map((c, i) => ({ n: i + 1, name: c.name, top: C[c.role][0], ink: C[c.role][2], arrow: i < mains.length - 1 ? '→' : '' }));
+    const sideStrip = sides.length ? sides.map((c) => ({ name: c.name + ' (' + C[c.role][3].toLowerCase() + ')', top: C[c.role][0], ink: C[c.role][2] })) : [{ name: 'none', top: '#e9dcbc', ink: '#2b2118' }];
+    const totalThreat = m.chunks.reduce((s, c) => s + threat(c.role), 0);
+    const mins = Math.round(mains.length * 1.1 + sides.length * 0.7 + (['boss', 'hiddenboss', 'finalboss'].includes(m.endRole) ? 2 : 0));
+    const stats = [{ k: 'Chunks (main + side)', v: mains.length + ' + ' + sides.length }, { k: 'Est. play time', v: '~' + mins + ' min' }, { k: 'Total threat', v: String(totalThreat) }, { k: 'Retreat points', v: String(m.chunks.filter((c) => c.role === 'entry' || c.role === 'checkpoint').length) }];
+    let selText = 'Click a chunk to inspect it.';
+    const s = m.chunks.find((c) => c.id === st.sel);
+    if (s) {
+      const doors = m.links.filter(([p, q]) => p === s || q === s).length;
+      const extra = { entry: 'Party spawns here. Retreating returns you here and resets the level.', checkpoint: 'Mid-way retreat point: reset from here without losing the first half.', open: 'An open-ground chunk: wide fight space without making the whole level open.', loot: 'Optional side room, lightly guarded.', secret: 'Hidden side room; door is concealed.', shrine: 'Mystery rolled a perk shrine: pick 1 of 3 perks.', hiddenboss: 'Mystery rolled a hidden boss.' }[s.role] || '';
+      selText = s.name + ' · ' + C[s.role][3] + ' · ' + doors + (doors === 1 ? ' door' : ' doors') + (threat(s.role) ? ' · threat ' + threat(s.role) : '') + (extra ? '. ' + extra : '');
+    }
+    const words = ['ash', 'bog', 'reed', 'crypt', 'gate', 'mill', 'lantern', 'oath'];
+    return {
+      title: KIND[st.kind] + ' site · ' + REG[st.region].n, subtitle: 'Seed “' + st.seed + '” · ' + st.party + ' players · threat ×' + mult.toFixed(2),
+      ground: REG[st.region].g, seed: st.seed, tiles, links, strip, sideStrip, stats, selText, party: st.party,
+      kinds: KIND.map((l, i) => ({ label: l, on: i === st.kind, pick: () => this.setState({ kind: i, sel: null }) })),
+      regions: REG.map((r, i) => ({ label: r.l, on: i === st.region, pick: () => this.setState({ region: i, sel: null }) })),
+      setSeed: (e) => this.setState({ seed: e.target.value, sel: null }),
+      reroll: () => this.setState({ seed: words[Math.floor(Math.random() * words.length)] + '-' + Math.floor(Math.random() * 900 + 100), sel: null }),
+      lessP: () => this.setState({ party: Math.max(1, st.party - 1) }), moreP: () => this.setState({ party: Math.min(5, st.party + 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

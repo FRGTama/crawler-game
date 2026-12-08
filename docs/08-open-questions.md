@@ -1,0 +1,19 @@
+# 08 · Open questions
+
+| Area | Question | Current guess / default |
+|---|---|---|
+| Stat graph | Lock to 1 branch, or allow 2 adjacent (hybrid)? | Prototype has a toggle; default 1 |
+| Stat graph | Respec: never, costly, or free in camp? | – |
+| Stat graph | Final node count, values, keystone list | Placeholders from prototype |
+| Origins | Final list and numbers | 5 placeholder origins |
+| Retreat | Cost and limits (per level? per run? item-gated?) | To design with level design |
+| Survival | Revives, escape items: how they work and are earned | Planned later |
+| Meta progression | What carries over between runs? | Not discussed |
+| Map | How the party picks a fork (vote vs host) | Vote suggested |
+| Mystery sites | Perk system design; hidden boss reveal conditions | – |
+| Isle of Ravens | What it is and how it is reached | Mystery, off-route |
+| Levels | Target length per level | Assumed ~6–12 min |
+| Art | Style and asset packs | Proposed low-poly (KayKit/Kenney), not confirmed |
+| Networking | Relay with room codes vs Steam lobbies | ENet direct IP for prototype |
+| Combat | Controls (click-to-move vs WASD), dodge, abilities | Not discussed |
+| Camp hub | Between-run hub and NPCs in a roguelite context | Earlier design had camp NPCs; needs revisit |

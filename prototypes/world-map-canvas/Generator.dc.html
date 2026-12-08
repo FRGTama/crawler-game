@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Procedural kingdom map</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#d9a646}a:hover{color:#f3d27a}
+.nd{position:absolute;transform:translate(-50%,-50%);background:none;border:0;padding:0;cursor:pointer;line-height:0;border-radius:50%}
+.nd:focus-visible,.sel{outline:3px solid #2b2118;outline-offset:4px}
+.ctl{min-width:44px;min-height:40px;border-radius:8px;border:1px solid #6b4e12;background:#2e241c;color:#efe4cc;font:700 15px 'Alegreya Sans',sans-serif;cursor:pointer;padding:0 12px}
+.ctl:focus-visible,input:focus-visible{outline:2px solid #f3d27a;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; font-family: 'Alegreya Sans', sans-serif; background: #221a14; color: #efe4cc; overflow: hidden">
+
+<div style="position: relative; width: 1040px; height: 900px; flex: none; background: #cfc5a5">
+<svg width="1040" height="900" viewBox="0 0 1040 900" aria-hidden="true" style="position: absolute; inset: 0">
+<defs>
+<pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="10" stroke="#5a1414" stroke-width="2" opacity=".35"/></pattern>
+<symbol id="mt" viewBox="0 0 40 26"><path d="M2 25 L16 4 L22 12 L27 6 L38 25 Z" fill="#d8c9a3" stroke="#2b2118" stroke-width="1.6"/><path d="M16 4 L19 25 M27 6 L29 25" stroke="#2b2118" stroke-width="1" opacity=".5"/></symbol>
+<symbol id="tr" viewBox="0 0 14 18"><path d="M7 1 C2 6 2 11 7 13 C12 11 12 6 7 1 Z" fill="#9c9a6e" stroke="#2b2118" stroke-width="1.2"/><path d="M7 13 V17" stroke="#2b2118" stroke-width="1.4"/></symbol>
+<symbol id="wv" viewBox="0 0 30 8"><path d="M1 6 C6 1 9 1 14 6 C19 1 22 1 29 6" fill="none" stroke="#6d6450" stroke-width="1.4"/></symbol>
+</defs>
+<use href="#wv" x="40" y="300" width="30" height="8"/><use href="#wv" x="60" y="620" width="30" height="8"/><use href="#wv" x="980" y="200" width="30" height="8"/><use href="#wv" x="985" y="520" width="30" height="8"/><use href="#wv" x="210" y="70" width="30" height="8"/><use href="#wv" x="880" y="60" width="30" height="8"/>
+<path d="M70 890 C40 720 95 580 80 440 C60 300 150 190 270 130 C390 70 560 45 700 70 C840 95 960 170 990 300 C1015 420 960 520 985 620 C1005 720 950 830 925 890 Z" fill="#e9dcbc" stroke="#2b2118" stroke-width="3"/>
+<ellipse cx="110" cy="200" rx="62" ry="38" fill="#e9dcbc" stroke="#2b2118" stroke-width="2.5"/>
+<path d="M150 340 C260 330 360 360 450 380 C600 360 800 320 990 320 C1000 250 960 170 860 120 C760 70 560 45 420 85 C300 120 200 200 150 340 Z" fill="url(#hatch)"/>
+<path d="M150 340 C260 330 360 360 450 380 C600 360 800 320 990 320 C1000 250 960 170 860 120 C760 70 560 45 420 85 C300 120 200 200 150 340 Z" fill="#3b2a24" opacity=".12"/>
+<path d="M450 380 C600 360 800 320 990 320 C1000 420 960 520 985 620 C1000 700 960 800 930 880 L470 880 C455 720 470 560 450 380 Z" fill="url(#hatch)" opacity=".55"/>
+<path d="M150 340 C260 330 360 360 450 380 C600 360 800 320 990 320" fill="none" stroke="#2b2118" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<path d="M450 380 C470 560 455 720 470 880" fill="none" stroke="#2b2118" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<path d="M705 75 C690 160 640 230 630 330 C620 430 560 470 575 560 C590 660 540 760 560 888" fill="none" stroke="#7d8a8c" stroke-width="5" stroke-linecap="round"/>
+<use href="#mt" x="200" y="380" width="48" height="31"/><use href="#mt" x="240" y="400" width="40" height="26"/><use href="#mt" x="300" y="250" width="48" height="31"/><use href="#mt" x="350" y="270" width="40" height="26"/><use href="#mt" x="860" y="240" width="48" height="31"/><use href="#mt" x="900" y="260" width="40" height="26"/><use href="#mt" x="90" y="560" width="40" height="26"/>
+<use href="#tr" x="230" y="780" width="14" height="18"/><use href="#tr" x="246" y="790" width="14" height="18"/><use href="#tr" x="380" y="660" width="14" height="18"/><use href="#tr" x="396" y="672" width="14" height="18"/><use href="#tr" x="660" y="700" width="14" height="18"/><use href="#tr" x="676" y="712" width="14" height="18"/><use href="#tr" x="900" y="700" width="14" height="18"/><use href="#tr" x="530" y="430" width="14" height="18"/>
+<g transform="translate(985 845)"><circle r="34" fill="#e9dcbc" stroke="#2b2118" stroke-width="2"/><path d="M0 -30 L7 0 L0 30 L-7 0 Z" fill="#2b2118"/><path d="M-30 0 L0 -6 L30 0 L0 6 Z" fill="#2b2118" opacity=".55"/><path d="M0 -30 L7 0 L-7 0 Z" fill="#8e1f1f"/></g>
+</svg>
+<div style="position: absolute; left: 28px; top: 24px; display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-family: Cinzel, serif; font-weight: 700; font-size: 34px; line-height: 1.05; color: #2b2118">The Fallen Kingdom of Valdren</h1>
+<p style="margin: 0; font-family: 'IM Fell English', serif; font-style: italic; font-size: 18px; color: #4a3a2c">Run seed “{{seed}}” · {{siteCount}} sites this run</p>
+</div>
+<div style="position: absolute; left: 96px; top: 826px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; line-height: 1.1"><div style="font-size: 26px">The Ashen March</div><div style="font-size: 15px; color: #6e1b1b">Chapter I</div></div>
+<div style="position: absolute; left: 640px; top: 770px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; line-height: 1.1"><div style="font-size: 26px">The Drowned Vale</div><div style="font-size: 15px; color: #6e1b1b">Chapter II</div></div>
+<div style="position: absolute; left: 800px; top: 128px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; line-height: 1.1"><div style="font-size: 26px">The Hollow Crown</div><div style="font-size: 15px; color: #6e1b1b">Chapter III</div></div>
+<div style="position: absolute; left: 62px; top: 244px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; font-size: 17px">Isle of Ravens</div>
+
+<sc-for list="{{edges}}" as="e" hint-placeholder-count="40">
+<div style="position: absolute; left: {{e.x}}px; top: {{e.y}}px; width: {{e.len}}px; height: 0; border-top: {{e.border}}; transform: rotate({{e.ang}}deg); transform-origin: 0 50%; opacity: {{e.op}}"></div>
+</sc-for>
+<sc-for list="{{nodes}}" as="n" hint-placeholder-count="30">
+<button type="button" class="nd {{n.cls}}" style="left: {{n.x}}px; top: {{n.y}}px" onClick="{{n.pick}}" aria-label="{{n.aria}}">
+<sc-if value="{{n.isStart}}" hint-placeholder-val="{{false}}"><svg width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#c9962e" stroke="#2b2118" stroke-width="2.5"/><path d="M13 30 V10 M13 11 H28 L24 16 L28 21 H13" fill="#8e1f1f" stroke="#2b2118" stroke-width="2" stroke-linejoin="round"/></svg></sc-if>
+<sc-if value="{{n.isLevel}}" hint-placeholder-val="{{true}}"><svg width="34" height="40" viewBox="0 0 40 46"><path d="M20 2 L37 8 V22 C37 33 29 41 20 44 C11 41 3 33 3 22 V8 Z" fill="#e9dcbc" stroke="#2b2118" stroke-width="3"/><path d="M20 12 V34 M12 20 H28" stroke="#2b2118" stroke-width="3"/></svg></sc-if>
+<sc-if value="{{n.isMini}}" hint-placeholder-val="{{false}}"><svg width="42" height="42" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="#8e1f1f" stroke="#2b2118" stroke-width="2.5"/><path d="M24 12c-6 0-10 4-10 9.5 0 3 1.5 5.2 3.5 6.3V32h13v-4.2c2-1.1 3.5-3.3 3.5-6.3C34 16 30 12 24 12z" fill="#f3e6c4"/><circle cx="20" cy="22" r="2.6" fill="#8e1f1f"/><circle cx="28" cy="22" r="2.6" fill="#8e1f1f"/></svg></sc-if>
+<sc-if value="{{n.isHidden}}" hint-placeholder-val="{{false}}"><svg width="40" height="40" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" fill="#e9dcbc" fill-opacity=".7" stroke="#2b2118" stroke-width="2.5" stroke-dasharray="4 5"/><text x="22" y="29" text-anchor="middle" font-family="Cinzel, serif" font-weight="700" font-size="20" fill="#2b2118">?</text></svg></sc-if>
+<sc-if value="{{n.isEvent}}" hint-placeholder-val="{{false}}"><svg width="36" height="36" viewBox="0 0 40 40"><path d="M20 3 L36 20 L20 37 L4 20 Z" fill="#d8c9a3" stroke="#2b2118" stroke-width="2.5"/><path d="M20 12 V23" stroke="#2b2118" stroke-width="3.5" stroke-linecap="round"/><circle cx="20" cy="29" r="2.2" fill="#2b2118"/></svg></sc-if>
+<sc-if value="{{n.isCamp}}" hint-placeholder-val="{{false}}"><svg width="38" height="38" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="#3a2e24" stroke="#2b2118" stroke-width="2.5"/><path d="M20 8 C25 14 27 18 25 24 C24 28 16 28 15 24 C14 20 17 18 17 14 C19 17 20 16 20 8 Z" fill="#e8873a"/><path d="M11 31 L29 27 M11 27 L29 31" stroke="#c9962e" stroke-width="2.5" stroke-linecap="round"/></svg></sc-if>
+<sc-if value="{{n.isShop}}" hint-placeholder-val="{{false}}"><svg width="36" height="36" viewBox="0 0 40 40"><circle cx="20" cy="20" r="17" fill="#c9962e" stroke="#2b2118" stroke-width="2.5"/><circle cx="20" cy="20" r="10" fill="none" stroke="#2b2118" stroke-width="2"/><path d="M20 14 V26" stroke="#2b2118" stroke-width="2.5"/></svg></sc-if>
+<sc-if value="{{n.isChest}}" hint-placeholder-val="{{false}}"><svg width="40" height="34" viewBox="0 0 44 36"><rect x="3" y="10" width="38" height="23" rx="3" fill="#8a5a2b" stroke="#2b2118" stroke-width="2.5"/><path d="M3 18 H41" stroke="#2b2118" stroke-width="2.5"/><path d="M6 10 C6 3 38 3 38 10" fill="#a8743c" stroke="#2b2118" stroke-width="2.5"/><rect x="18" y="15" width="8" height="8" fill="#c9962e" stroke="#2b2118" stroke-width="1.5"/></svg></sc-if>
+<sc-if value="{{n.isBoss}}" hint-placeholder-val="{{false}}"><svg width="72" height="72" viewBox="0 0 72 72"><circle cx="36" cy="36" r="33" fill="#8e1f1f" stroke="#2b2118" stroke-width="3"/><circle cx="36" cy="36" r="26" fill="none" stroke="#f3d27a" stroke-width="1.5" opacity=".7"/><path d="M21 47 L19 28 L29 36 L36 22 L43 36 L53 28 L51 47 Z" fill="#f3d27a"/><path d="M21 51 H51" stroke="#f3d27a" stroke-width="3"/></svg></sc-if>
+</button>
+<sc-if value="{{n.hasLabel}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; left: {{n.x}}px; top: {{n.labelY}}px; transform: translateX(-50%); white-space: nowrap; font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #2b2118; background: #e9dcbcd9; padding: 2px 8px; border-radius: 4px; pointer-events: none">{{n.place}}</div>
+</sc-if>
+</sc-for>
+</div>
+
+<aside style="width: 400px; flex: none; height: 900px; box-sizing: border-box; padding: 26px 28px 22px; display: flex; flex-direction: column; gap: 16px; border-left: 4px solid #6b4e12">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0; font-family: Cinzel, serif; font-weight: 700; font-size: 24px; color: #f3e6c4">New run, new kingdom</h2>
+<p style="margin: 0; font-size: 14px; color: #b9a987; line-height: 1.4">Regions and strongholds stay. Sites, routes and rooms roll from the seed.</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label for="seed" style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #d9a646">Run seed</label>
+<div style="display: flex; gap: 8px">
+<input id="seed" value="{{seed}}" onInput="{{setSeed}}" style="flex: 1; min-width: 0; height: 40px; box-sizing: border-box; border-radius: 8px; border: 1px solid #6b4e12; background: #171210; color: #efe4cc; font: 16px 'Alegreya Sans', sans-serif; padding: 0 12px">
+<button type="button" class="ctl" onClick="{{reroll}}">New run</button>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px">
+<span>Sites per region</span>
+<span style="display: flex; align-items: center; gap: 6px"><button type="button" class="ctl" style="min-width: 36px; min-height: 34px; padding: 0" onClick="{{lessSites}}" aria-label="Fewer sites">−</button><b style="min-width: 28px; text-align: center">{{perRegion}}</b><button type="button" class="ctl" style="min-width: 36px; min-height: 34px; padding: 0" onClick="{{moreSites}}" aria-label="More sites">+</button></span>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 15px">
+<span>Extra forks</span>
+<span style="display: flex; align-items: center; gap: 6px"><button type="button" class="ctl" style="min-width: 36px; min-height: 34px; padding: 0" onClick="{{lessForks}}" aria-label="Fewer forks">−</button><b style="min-width: 28px; text-align: center">{{forks}}</b><button type="button" class="ctl" style="min-width: 36px; min-height: 34px; padding: 0" onClick="{{moreForks}}" aria-label="More forks">+</button></span>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #d9a646">This run</div>
+<sc-for list="{{summary}}" as="s" hint-placeholder-count="3">
+<div style="display: flex; justify-content: space-between; gap: 8px; font-size: 14px"><span>{{s.name}}</span><span style="color: #b9a987; text-align: right">{{s.text}}</span></div>
+</sc-for>
+</div>
+<div style="font-size: 14px; color: #e3d7bd; background: #2e241c; border-radius: 8px; padding: 10px 12px; line-height: 1.4">{{selText}}</div>
+<div style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #d8ccb0; line-height: 1.35; border-top: 1px solid #4a3a2c; padding-top: 12px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #d9a646">Rules per region</div>
+<div>· Sites scattered inside each region, spaced apart</div>
+<div>· Routes run entry → stronghold; a camp just before it</div>
+<div>· Regions I–II end in a mini boss at their stronghold</div>
+<div>· Only Castle Valdren holds the final boss</div>
+<div>· 1 mystery site off-route: extra perk or hidden boss</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; font-size: 13px; color: #d8ccb0; border-top: 1px solid #4a3a2c; padding-top: 10px; margin-top: auto">
+<div>Banner · party start</div><div>Shield · level</div>
+<div>Red skull · mini boss</div><div>Dashed ? · mystery</div>
+<div>Rune · event</div><div>Campfire · camp</div>
+<div>Coin · merchant</div><div>Chest · cache</div>
+</div>
+</aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { seed: 'valdren', per: 4, forks: 1, sel: null }; }
+  gen(seed, per, forks) {
+    const key = seed + '|' + per + '|' + forks;
+    if (this._key === key) return this._map;
+    let h = 1779033703 ^ key.length;
+    for (let i = 0; i < key.length; i++) { h = Math.imul(h ^ key.charCodeAt(i), 3432918353); h = (h << 13) | (h >>> 19); }
+    let a = h >>> 0;
+    const rnd = () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const REG = [
+      { name: 'The Ashen March', poly: [[120,790],[110,560],[120,430],[170,375],[260,365],[360,390],[425,405],[435,790]], entry: [210,800], boss: [380,470], place: 'Fort Greywall' },
+      { name: 'The Drowned Vale', poly: [[495,430],[620,400],[790,375],[930,370],[945,450],[925,560],[945,650],[915,740],[500,745]], boss: [850,420], place: 'Saltmere Keep' },
+      { name: 'The Hollow Crown', poly: [[200,330],[270,235],[370,160],[480,125],[620,115],[760,105],[790,115],[790,180],[950,240],[960,300],[800,322],[600,345],[450,352],[300,338]], boss: [640,140], place: 'Castle Valdren' }
+    ];
+    const inPoly = (p, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > p[1]) !== (yj > p[1]) && p[0] < (xj - xi) * (p[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
+    const dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    const bbox = (poly) => poly.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [1e9, 1e9, -1e9, -1e9]);
+    const nodes = [], edges = [];
+    const add = (o) => { o.id = 'n' + nodes.length; nodes.push(o); return o; };
+    const link = (p, q, dashed) => edges.push({ p, q, dashed: !!dashed });
+    const taken = [[110,200]];
+    const sample = (poly, avoid, minD) => {
+      const b = bbox(poly);
+      for (let k = 0; k < 400; k++) {
+        const p = [b[0] + rnd() * (b[2] - b[0]), b[1] + rnd() * (b[3] - b[1])];
+        if (!inPoly(p, poly)) continue;
+        if (avoid.some((q) => dist(p, q) < minD)) continue;
+        return p;
+      }
+      return null;
+    };
+    const pickW = (W) => { const tot = W.reduce((s, w) => s + w[1], 0); let x = rnd() * tot; for (const [t, w] of W) { x -= w; if (x < 0) return t; } return W[0][0]; };
+    let entryNode = add({ t: 'start', x: REG[0].entry[0], y: REG[0].entry[1], r: 0 });
+    const summary = [];
+    REG.forEach((R, ri) => {
+      const boss = add({ t: ri === 2 ? 'boss' : 'mini', x: R.boss[0], y: R.boss[1], r: ri, place: R.place, hold: true });
+      const avoid = [...taken, [entryNode.x, entryNode.y], [boss.x, boss.y], ...nodes.map((n) => [n.x, n.y])];
+      const pts = [];
+      for (let i = 0; i < per; i++) { const p = sample(R.poly, avoid.concat(pts), 78); if (p) pts.push(p); }
+      const ex = entryNode.x, ey = entryNode.y, vx = boss.x - ex, vy = boss.y - ey, vl = vx * vx + vy * vy;
+      const prog = (p) => ((p[0] - ex) * vx + (p[1] - ey) * vy) / vl;
+      pts.sort((p, q) => prog(p) - prog(q));
+      const n = pts.length, cut1 = Math.max(1, Math.round(n / 3)), cut2 = Math.max(cut1 + 1, Math.round(2 * n / 3));
+      const tiers = [pts.slice(0, cut1), pts.slice(cut1, cut2), pts.slice(cut2)].filter((t) => t.length);
+      const tn = tiers.map((tier, ti) => tier.map((p) => add({ t: 'level', x: p[0], y: p[1], r: ri, tier: ti })));
+      tn[0].forEach((o) => link(entryNode, o));
+      for (let ti = 0; ti + 1 < tn.length; ti++) {
+        const A = tn[ti], B = tn[ti + 1];
+        const near = (o, L) => L.slice().sort((p, q) => dist([o.x, o.y], [p.x, p.y]) - dist([o.x, o.y], [q.x, q.y]));
+        A.forEach((o) => link(o, near(o, B)[0]));
+        B.forEach((o) => { if (!edges.some((e) => e.q === o)) link(near(o, A)[0], o); });
+      }
+      tn[tn.length - 1].forEach((o) => link(o, boss));
+      const mids = tn.slice(0, -1).flat();
+      for (let f = 0; f < forks && mids.length; f++) {
+        const o = mids[Math.floor(rnd() * mids.length)], nextT = tn[o.tier + 1];
+        const cand = nextT.filter((q) => !edges.some((e) => e.p === o && e.q === q));
+        if (cand.length) link(o, cand[Math.floor(rnd() * cand.length)]);
+      }
+      const all = tn.flat();
+      all.forEach((o) => { if (o.tier > 0) o.t = pickW([['level', 50], ['event', 25], ['shop', 10], ['chest', 15]]); });
+      if (tn.length > 1) { const last = tn[tn.length - 1]; last[Math.floor(rnd() * last.length)].t = 'camp'; }
+      const hp = sample(R.poly, avoid.concat(pts), 70);
+      let hid = null;
+      if (hp) { hid = add({ t: 'hidden', x: hp[0], y: hp[1], r: ri }); const from = all.slice().sort((p, q) => dist(hp, [p.x, p.y]) - dist(hp, [q.x, q.y]))[0]; link(from, hid, true); }
+      const c = {}; all.forEach((o) => { c[o.t] = (c[o.t] || 0) + 1; });
+      summary.push({ name: R.name, text: all.length + ' sites · ' + (ri === 2 ? 'final boss' : 'mini boss') + ' · ' + (hid ? 1 : 0) + ' mystery' });
+      entryNode = boss;
+    });
+    add({ t: 'hidden', x: 110, y: 200, r: -1, isle: true });
+    this._key = key; this._map = { nodes, edges, summary };
+    return this._map;
+  }
+  renderVals() {
+    const st = this.state;
+    const LB = { start: 'Party start', level: 'Level', event: 'Event', mini: 'Mini boss', camp: 'Camp', shop: 'Merchant', chest: 'Supply cache', hidden: 'Mystery site', boss: 'Final boss' };
+    const RN = ['The Ashen March', 'The Drowned Vale', 'The Hollow Crown'];
+    const m = this.gen(st.seed || 'valdren', st.per, st.forks);
+    const nodes = m.nodes.map((n) => ({ x: Math.round(n.x), y: Math.round(n.y), place: n.place || '', hasLabel: !!n.hold, labelY: Math.round(n.y) + (n.t === 'boss' ? 40 : 28), cls: st.sel === n.id ? 'sel' : '',
+      aria: (n.isle ? 'Isle of Ravens, mystery' : LB[n.t]) + (n.r >= 0 ? ', ' + RN[n.r] : ''),
+      isStart: n.t === 'start', isLevel: n.t === 'level', isMini: n.t === 'mini', isHidden: n.t === 'hidden', isEvent: n.t === 'event', isCamp: n.t === 'camp', isShop: n.t === 'shop', isChest: n.t === 'chest', isBoss: n.t === 'boss',
+      pick: () => this.setState({ sel: n.id }) }));
+    const rad = { start: 20, boss: 36, mini: 21, hidden: 20 };
+    const edges = m.edges.map((e) => {
+      const dx = e.q.x - e.p.x, dy = e.q.y - e.p.y, len = Math.hypot(dx, dy) || 1, a = rad[e.p.t] || 19, b = rad[e.q.t] || 19;
+      return { x: e.p.x + dx / len * a, y: e.p.y + dy / len * a, len: Math.max(0, len - a - b), ang: Math.atan2(dy, dx) * 180 / Math.PI,
+        border: e.dashed ? '2px dotted #2b2118' : '3px dashed #4a3a2c', op: e.dashed ? 0.55 : 0.8 };
+    });
+    let selText = 'Click any site to inspect it.';
+    const s = m.nodes.find((n) => n.id === st.sel);
+    if (s) {
+      const out = m.edges.filter((e) => e.p === s && !e.dashed).length;
+      if (s.isle) selText = 'Isle of Ravens · secret island. Not on any route; finding the way across is part of the mystery.';
+      else if (s.t === 'boss') selText = RN[s.r] + ' · Final boss at ' + s.place + '. The only final boss: every route ends here.';
+      else if (s.hold) selText = RN[s.r] + ' · Mini boss holding ' + s.place + '. Beat it to enter the next region.';
+      else if (s.t === 'start') selText = 'Party start · the camp where the run begins.';
+      else selText = RN[s.r] + ' · ' + LB[s.t] + (s.t === 'hidden' ? ' · an extra perk or a hidden mini boss, revealed on arrival. Reached by the dotted path' : ' · ' + out + (out === 1 ? ' route' : ' routes') + ' onward');
+    }
+    const words = ['ember', 'raven', 'saltmere', 'greywall', 'hollow', 'banner', 'oath', 'ashen', 'crown', 'mire', 'lantern', 'herald'];
+    return {
+      seed: st.seed, nodes, edges, summary: m.summary, selText, perRegion: st.per, forks: st.forks,
+      siteCount: m.nodes.length,
+      setSeed: (e) => this.setState({ seed: e.target.value, sel: null }),
+      reroll: () => this.setState({ seed: words[Math.floor(Math.random() * words.length)] + '-' + Math.floor(Math.random() * 9000 + 1000), sel: null }),
+      lessSites: () => this.setState({ per: Math.max(2, st.per - 1), sel: null }), moreSites: () => this.setState({ per: Math.min(7, st.per + 1), sel: null }),
+      lessForks: () => this.setState({ forks: Math.max(0, st.forks - 1), sel: null }), moreForks: () => this.setState({ forks: Math.min(5, st.forks + 1), sel: null })
+    };
+  }
+}
+</script>
+</body>
+</html>

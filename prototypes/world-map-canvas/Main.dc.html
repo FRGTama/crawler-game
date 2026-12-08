@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>World map — Kingdom of Valdren</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=IM+Fell+English:ital@0;1&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#d9a646}a:hover{color:#f3d27a}
+.node{position:absolute;transform:translate(-50%,-50%);background:none;border:0;padding:0;cursor:pointer;line-height:0;border-radius:50%}
+.sel{outline:3px solid #2b2118;outline-offset:5px}
+.node:focus-visible{outline:3px solid #2b2118;outline-offset:4px}
+.pulse svg{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{0%,100%{filter:drop-shadow(0 0 0 rgba(142,31,31,.0))}50%{filter:drop-shadow(0 0 10px rgba(142,31,31,.9))}}
+@media (prefers-reduced-motion:reduce){.pulse svg{animation:none}}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; display: flex; font-family: 'Alegreya Sans', sans-serif; background: #221a14; color: #efe4cc; overflow: hidden">
+
+<div style="position: relative; width: 1040px; height: 900px; flex: none; background: #cfc5a5">
+<svg width="1040" height="900" viewBox="0 0 1040 900" aria-hidden="true" style="position: absolute; inset: 0">
+<defs>
+<pattern id="hatch" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(35)"><line x1="0" y1="0" x2="0" y2="10" stroke="#5a1414" stroke-width="2" opacity=".35"/></pattern>
+<symbol id="mt" viewBox="0 0 40 26"><path d="M2 25 L16 4 L22 12 L27 6 L38 25 Z" fill="#d8c9a3" stroke="#2b2118" stroke-width="1.6"/><path d="M16 4 L19 25 M27 6 L29 25" stroke="#2b2118" stroke-width="1" opacity=".5"/></symbol>
+<symbol id="tr" viewBox="0 0 14 18"><path d="M7 1 C2 6 2 11 7 13 C12 11 12 6 7 1 Z" fill="#9c9a6e" stroke="#2b2118" stroke-width="1.2"/><path d="M7 13 V17" stroke="#2b2118" stroke-width="1.4"/></symbol>
+<symbol id="wv" viewBox="0 0 30 8"><path d="M1 6 C6 1 9 1 14 6 C19 1 22 1 29 6" fill="none" stroke="#6d6450" stroke-width="1.4"/></symbol>
+</defs>
+<use href="#wv" x="40" y="300" width="30" height="8"/><use href="#wv" x="60" y="620" width="30" height="8"/><use href="#wv" x="980" y="200" width="30" height="8"/><use href="#wv" x="985" y="520" width="30" height="8"/><use href="#wv" x="210" y="70" width="30" height="8"/><use href="#wv" x="880" y="60" width="30" height="8"/>
+<path d="M70 890 C40 720 95 580 80 440 C60 300 150 190 270 130 C390 70 560 45 700 70 C840 95 960 170 990 300 C1015 420 960 520 985 620 C1005 720 950 830 925 890 Z" fill="#e9dcbc" stroke="#2b2118" stroke-width="3"/>
+<ellipse cx="110" cy="200" rx="62" ry="38" fill="#e9dcbc" stroke="#2b2118" stroke-width="2.5"/>
+<path d="M150 340 C260 330 360 360 450 380 C600 360 800 320 990 320 C1000 250 960 170 860 120 C760 70 560 45 420 85 C300 120 200 200 150 340 Z" fill="url(#hatch)"/>
+<path d="M150 340 C260 330 360 360 450 380 C600 360 800 320 990 320 C1000 250 960 170 860 120 C760 70 560 45 420 85 C300 120 200 200 150 340 Z" fill="#3b2a24" opacity=".12"/>
+<path d="M450 380 C600 360 800 320 990 320 C1000 420 960 520 985 620 C1000 700 960 800 930 880 L470 880 C455 720 470 560 450 380 Z" fill="url(#hatch)" opacity=".55"/>
+<path d="M150 340 C260 330 360 360 450 380 C600 360 800 320 990 320" fill="none" stroke="#2b2118" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<path d="M450 380 C470 560 455 720 470 880" fill="none" stroke="#2b2118" stroke-width="2" stroke-dasharray="2 7" stroke-linecap="round"/>
+<path d="M705 75 C690 160 640 230 630 330 C620 430 560 470 575 560 C590 660 540 760 560 888" fill="none" stroke="#7d8a8c" stroke-width="5" stroke-linecap="round"/>
+<use href="#mt" x="200" y="380" width="48" height="31"/><use href="#mt" x="240" y="400" width="40" height="26"/><use href="#mt" x="300" y="250" width="48" height="31"/><use href="#mt" x="350" y="270" width="40" height="26"/><use href="#mt" x="860" y="240" width="48" height="31"/><use href="#mt" x="900" y="260" width="40" height="26"/><use href="#mt" x="90" y="560" width="40" height="26"/>
+<use href="#tr" x="230" y="780" width="14" height="18"/><use href="#tr" x="246" y="790" width="14" height="18"/><use href="#tr" x="380" y="660" width="14" height="18"/><use href="#tr" x="396" y="672" width="14" height="18"/><use href="#tr" x="660" y="700" width="14" height="18"/><use href="#tr" x="676" y="712" width="14" height="18"/><use href="#tr" x="900" y="700" width="14" height="18"/><use href="#tr" x="530" y="430" width="14" height="18"/>
+<path d="M170 760 L280 690 L330 600 L190 560 L380 470 L520 520 L600 610 L700 560" fill="none" stroke="#a87a1e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M190 560 L110 470" fill="none" stroke="#a87a1e" stroke-width="4" stroke-dasharray="8 7" stroke-linecap="round"/>
+<path d="M700 560 L780 650 L850 420 L650 310 L500 230 L780 220 L640 120" fill="none" stroke="#2b2118" stroke-width="3" stroke-dasharray="9 8" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/>
+<path d="M780 650 L880 560" fill="none" stroke="#2b2118" stroke-width="2.5" stroke-dasharray="3 8" stroke-linecap="round" opacity=".5"/>
+<g transform="translate(985 845)"><circle r="34" fill="#e9dcbc" stroke="#2b2118" stroke-width="2"/><path d="M0 -30 L7 0 L0 30 L-7 0 Z" fill="#2b2118"/><path d="M-30 0 L0 -6 L30 0 L0 6 Z" fill="#2b2118" opacity=".55"/><path d="M0 -30 L7 0 L-7 0 Z" fill="#8e1f1f"/></g>
+</svg>
+
+<div style="position: absolute; left: 28px; top: 24px; display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-family: Cinzel, serif; font-weight: 700; font-size: 34px; line-height: 1.05; color: #2b2118">The Fallen Kingdom of Valdren</h1>
+<p style="margin: 0; font-family: 'IM Fell English', serif; font-style: italic; font-size: 18px; color: #4a3a2c">Retake the realm, march by march. 8 of 17 sites reclaimed.</p>
+</div>
+
+<div style="position: absolute; left: 96px; top: 826px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; line-height: 1.1"><div style="font-size: 26px">The Ashen March</div><div style="font-size: 15px; color: #6b4e12">Chapter I · reclaimed</div></div>
+<div style="position: absolute; left: 640px; top: 770px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; line-height: 1.1"><div style="font-size: 26px">The Drowned Vale</div><div style="font-size: 15px; color: #6e1b1b">Chapter II · in progress</div></div>
+<div style="position: absolute; left: 800px; top: 128px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; line-height: 1.1"><div style="font-size: 26px">The Hollow Crown</div><div style="font-size: 15px; color: #6e1b1b">Chapter III · enemy-held</div></div>
+<div style="position: absolute; left: 62px; top: 244px; font-family: 'IM Fell English', serif; font-style: italic; color: #2b2118; font-size: 17px">Isle of Ravens</div>
+
+<sc-for list="{{nodes}}" as="n" hint-placeholder-count="17">
+<button type="button" class="node {{n.cls}}" style="left: {{n.x}}px; top: {{n.y}}px" onClick="{{n.pick}}" aria-label="{{n.aria}}" aria-pressed="{{n.isSel}}">
+<sc-if value="{{n.isLevel}}" hint-placeholder-val="{{true}}">
+<svg width="40" height="46" viewBox="0 0 40 46"><path d="M20 2 L37 8 V22 C37 33 29 41 20 44 C11 41 3 33 3 22 V8 Z" fill="{{n.fill}}" stroke="{{n.stroke}}" stroke-width="{{n.sw}}"/><text x="20" y="27" text-anchor="middle" font-family="Cinzel, serif" font-weight="700" font-size="15" fill="{{n.detail}}">{{n.num}}</text></svg>
+</sc-if>
+<sc-if value="{{n.isSkull}}" hint-placeholder-val="{{false}}">
+<svg width="48" height="48" viewBox="0 0 48 48"><circle cx="24" cy="24" r="21" fill="{{n.fill}}" stroke="{{n.stroke}}" stroke-width="{{n.sw}}" stroke-dasharray="{{n.dash}}"/><path d="M24 12c-6 0-10 4-10 9.5 0 3 1.5 5.2 3.5 6.3V32h13v-4.2c2-1.1 3.5-3.3 3.5-6.3C34 16 30 12 24 12z" fill="{{n.detail}}"/><circle cx="20" cy="22" r="2.6" fill="{{n.fill}}"/><circle cx="28" cy="22" r="2.6" fill="{{n.fill}}"/><path d="M21 32v3M24 32v3M27 32v3" stroke="{{n.detail}}" stroke-width="1.6"/></svg>
+</sc-if>
+<sc-if value="{{n.isQ}}" hint-placeholder-val="{{false}}">
+<svg width="44" height="44" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" fill="#e9dcbc" fill-opacity=".7" stroke="#2b2118" stroke-width="2.5" stroke-dasharray="4 5"/><text x="22" y="29" text-anchor="middle" font-family="Cinzel, serif" font-weight="700" font-size="20" fill="#2b2118">?</text></svg>
+</sc-if>
+<sc-if value="{{n.isCrown}}" hint-placeholder-val="{{false}}">
+<svg width="72" height="72" viewBox="0 0 72 72"><circle cx="36" cy="36" r="33" fill="{{n.fill}}" stroke="{{n.stroke}}" stroke-width="{{n.sw}}"/><circle cx="36" cy="36" r="26" fill="none" stroke="{{n.detail}}" stroke-width="1.5" opacity=".6"/><path d="M21 47 L19 28 L29 36 L36 22 L43 36 L53 28 L51 47 Z" fill="{{n.detail}}"/><path d="M21 51 H51" stroke="{{n.detail}}" stroke-width="3"/></svg>
+</sc-if>
+</button>
+<sc-if value="{{n.isCrown}}" hint-placeholder-val="{{false}}">
+<div style="position: absolute; left: {{n.x}}px; top: {{n.labelY}}px; transform: translateX(-50%); text-align: center; white-space: nowrap; font-family: Cinzel, serif; font-weight: 700; font-size: 13px; color: #2b2118; background: #e9dcbcd9; padding: 2px 8px; border-radius: 4px; pointer-events: none">{{n.place}}</div>
+</sc-if>
+</sc-for>
+</div>
+
+<aside style="width: 400px; flex: none; height: 900px; box-sizing: border-box; padding: 28px 28px 24px; display: flex; flex-direction: column; gap: 18px; border-left: 4px solid #6b4e12">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+<span style="font-size: 13px; font-weight: 700; letter-spacing: .02em; padding: 3px 10px; border-radius: 999px; background: {{selBadgeBg}}; color: {{selBadgeFg}}">{{sel.typeLabel}}</span>
+<span style="font-size: 14px; color: #b9a987">{{sel.chLabel}}</span>
+</div>
+<h2 style="margin: 0; font-family: Cinzel, serif; font-weight: 700; font-size: 27px; line-height: 1.1; color: #f3e6c4">{{sel.n}}</h2>
+<div style="font-family: 'IM Fell English', serif; font-style: italic; font-size: 17px; color: #d9a646">{{sel.statusLabel}}</div>
+<div style="display: flex; align-items: center; gap: 6px; font-size: 14px; color: #b9a987">Threat
+<sc-for list="{{pips}}" as="p" hint-placeholder-count="5"><span style="width: 12px; height: 12px; transform: rotate(45deg); display: inline-block; background: {{p.bg}}; border: 1px solid #d9a646"></span></sc-for>
+</div>
+<p style="margin: 2px 0 0; font-size: 16px; line-height: 1.45; color: #e3d7bd">{{sel.desc}}</p>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 14px; color: #d9a646">Rewards</div>
+<sc-for list="{{rewards}}" as="r" hint-placeholder-count="2"><div style="font-size: 15px; color: #efe4cc; padding-left: 14px; position: relative"><span style="position: absolute; left: 0; top: 7px; width: 6px; height: 6px; background: #d9a646; transform: rotate(45deg)"></span>{{r.t}}</div></sc-for>
+<div style="font-size: 14px; color: #b9a987">Opens the way to: <span style="color: #efe4cc">{{sel.un}}</span></div>
+</div>
+<button type="button" style="min-height: 48px; border-radius: 8px; border: 2px solid #d9a646; background: {{ctaBg}}; color: {{ctaFg}}; font-family: Cinzel, serif; font-weight: 700; font-size: 16px; cursor: pointer">{{sel.cta}}</button>
+
+<div style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid #4a3a2c; padding-top: 16px">
+<div style="font-family: Cinzel, serif; font-weight: 700; font-size: 14px; color: #d9a646">Campaign</div>
+<sc-for list="{{chapters}}" as="c" hint-placeholder-count="3">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<div style="display: flex; justify-content: space-between; font-size: 14px"><span>{{c.name}}</span><span style="color: #b9a987">{{c.count}}</span></div>
+<div style="height: 8px; background: #3a2e24; border-radius: 4px; overflow: hidden"><div style="height: 8px; width: {{c.pct}}%; background: {{c.col}}"></div></div>
+</div>
+</sc-for>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; border-top: 1px solid #4a3a2c; padding-top: 14px; font-size: 13px; color: #d8ccb0; margin-top: auto">
+<div style="display: flex; align-items: center; gap: 8px"><svg width="18" height="20" viewBox="0 0 40 46" aria-hidden="true"><path d="M20 2 L37 8 V22 C37 33 29 41 20 44 C11 41 3 33 3 22 V8 Z" fill="#c9962e" stroke="#efe4cc" stroke-width="3"/></svg>Level</div>
+<div style="display: flex; align-items: center; gap: 8px"><svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="#c9962e" stroke="#efe4cc" stroke-width="3"/></svg>Mini boss</div>
+<div style="display: flex; align-items: center; gap: 8px"><svg width="20" height="20" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="18" fill="none" stroke="#efe4cc" stroke-width="3" stroke-dasharray="4 5"/></svg>Hidden mini boss</div>
+<div style="display: flex; align-items: center; gap: 8px"><svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><circle cx="36" cy="36" r="32" fill="#c9962e" stroke="#efe4cc" stroke-width="4"/><path d="M21 47 L19 28 L29 36 L36 22 L43 36 L53 28 L51 47 Z" fill="#2b2118"/></svg>Final boss</div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 50%; background: #c9962e"></span>Reclaimed</div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 50%; background: #8e1f1f; border: 2px solid #f3d27a"></span>Next battle</div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 14px; border-radius: 50%; background: #6f675a"></span>Enemy-held</div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="width: 14px; height: 8px; background: repeating-linear-gradient(35deg, #8e1f1f 0 2px, transparent 2px 6px)"></span>Corrupted land</div>
+</div>
+</aside>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { picked: 'm2' }; }
+  renderVals() {
+    const N = [
+      {id:'l1',n:'The Burned Watchtower',t:'level',ch:1,x:170,y:760,s:'won',num:'1',threat:1,desc:'Where the retaking began. Bandits and ash-hounds hold the ruined tower.',rw:['Camp unlocked','Iron-tier gear'],un:'Ashfield Village'},
+      {id:'l2',n:'Ashfield Village',t:'level',ch:1,x:280,y:690,s:'won',num:'2',threat:1,desc:'Burned farmsteads overrun by cinder ghouls.',rw:['Blacksmith joins the camp'],un:'The Ember Knight'},
+      {id:'m1',n:'The Ember Knight',t:'mini',ch:1,x:330,y:600,s:'won',threat:2,desc:'A sworn knight of the old crown, still burning inside his armour.',rw:['Spell: Flame Ward','+2 graph points'],un:'The Old Mine'},
+      {id:'l3',n:'The Old Mine',t:'level',ch:1,x:190,y:560,s:'won',num:'3',threat:2,desc:'Dark tunnels under the march. Lanterns run low and things move in the dark.',rw:['Passive: Miner’s Eye','Copper and iron ore'],un:'Fort Greywall'},
+      {id:'h1',n:'The Collier’s Wraith',t:'hidden',ch:1,x:110,y:470,s:'won',threat:3,desc:'Found by lighting every brazier in the Old Mine.',rw:['Keystone shard','Unique lantern'],un:'Nothing: a secret'},
+      {id:'f1',n:'The Ashen Warden',t:'final',ch:1,x:380,y:470,s:'won',place:'Fort Greywall',threat:3,desc:'The usurper’s warden of the south. His fall freed the Ashen March.',rw:['Chapter II unlocked','Enchanter joins the camp'],un:'The Drowned Vale'},
+      {id:'l4',n:'The Flooded Mill',t:'level',ch:2,x:520,y:520,s:'won',num:'4',threat:2,desc:'Drowned millers still turn the wheel. Fight on narrow walkways over the water.',rw:['Fisherman joins the camp'],un:'Fen Chapel'},
+      {id:'l5',n:'Fen Chapel',t:'level',ch:2,x:600,y:610,s:'won',num:'5',threat:3,desc:'A chapel half-sunk in the bog. Its bells call the mire’s creatures.',rw:['Spell: Consecrate','Holy water'],un:'The Bog Hag'},
+      {id:'m2',n:'The Bog Hag',t:'mini',ch:2,x:700,y:560,s:'cur',threat:3,desc:'She drowned the vale to feed her mire. Poison clouds and summoned leeches.',rw:['Spell: Mire Bolt','Rune of water-walking'],un:'The Sunken Abbey'},
+      {id:'l6',n:'The Sunken Abbey',t:'level',ch:2,x:780,y:650,s:'lock',num:'6',threat:3,desc:'Flooded cloisters and drowned monks. Bring light.',rw:['Unknown'],un:'Saltmere Keep'},
+      {id:'h2',n:'Undiscovered',t:'hidden',ch:2,x:880,y:560,s:'hid',threat:0,desc:'Something stirs beneath the Sunken Abbey. Search it to find the way.',rw:['Unknown'],un:'Unknown'},
+      {id:'f2',n:'The Drowned King',t:'final',ch:2,x:850,y:420,s:'lock',place:'Saltmere Keep',threat:4,desc:'The vale’s old lord, raised by the mire. He holds the road north.',rw:['Chapter III unlocked','Unknown'],un:'The Hollow Crown'},
+      {id:'l7',n:'The King’s Road Gate',t:'level',ch:3,x:650,y:310,s:'lock',num:'7',threat:4,desc:'The fortified gate on the road to the capital.',rw:['Unknown'],un:'The Burned Cathedral'},
+      {id:'l8',n:'The Burned Cathedral',t:'level',ch:3,x:500,y:230,s:'lock',num:'8',threat:4,desc:'Where the kingdom’s priests made their last stand.',rw:['Unknown'],un:'The Black Herald'},
+      {id:'m3',n:'The Black Herald',t:'mini',ch:3,x:780,y:220,s:'lock',threat:5,desc:'The usurper’s voice. His horn raises the dead of the capital.',rw:['Unknown'],un:'Castle Valdren'},
+      {id:'f3',n:'The Usurper King',t:'final',ch:3,x:640,y:120,s:'lock',place:'Castle Valdren',threat:5,desc:'He took the throne the night the kingdom fell. Retake the capital.',rw:['The crown','Kingdom reclaimed'],un:'Nothing: the end'},
+      {id:'i1',n:'Isle of Ravens',t:'hidden',ch:0,x:110,y:200,s:'hid',threat:0,desc:'An island seen only from the coast. No one has found a way across.',rw:['Unknown'],un:'Unknown'}
+    ];
+    const C = {won:{fill:'#c9962e',stroke:'#2b2118',detail:'#2b2118',sw:2.5},cur:{fill:'#8e1f1f',stroke:'#f3d27a',detail:'#f3e6c4',sw:3.5},lock:{fill:'#6f675a',stroke:'#2b2118',detail:'#d8ccb0',sw:2.5},hid:{fill:'#e9dcbc',stroke:'#2b2118',detail:'#2b2118',sw:2.5}};
+    const TL = {level:'Level',mini:'Mini boss',hidden:'Hidden mini boss',final:'Final boss'};
+    const SL = {won:'Reclaimed',cur:'Next battle: the party is ready',lock:'Held by the enemy',hid:'Undiscovered'};
+    const CH = {0:'Uncharted',1:'Chapter I · The Ashen March',2:'Chapter II · The Drowned Vale',3:'Chapter III · The Hollow Crown'};
+    const picked = this.state.picked;
+    const nodes = N.map((n) => {
+      const c = C[n.s], isQ = n.t === 'hidden' && n.s === 'hid', isSel = n.id === picked;
+      return { ...n, ...c, isSel, isQ,
+        isLevel: n.t === 'level', isCrown: n.t === 'final', isSkull: (n.t === 'mini') || (n.t === 'hidden' && !isQ),
+        dash: n.t === 'hidden' ? '4 4' : 'none', labelY: n.y + 42,
+        cls: (n.s === 'cur' ? 'pulse' : '') + (isSel ? ' sel' : ''),
+        aria: TL[n.t] + ': ' + n.n + ', ' + SL[n.s],
+        pick: () => this.setState({ picked: n.id }) };
+    });
+    const sel0 = N.find((n) => n.id === picked) || N[8];
+    const sel = { ...sel0, n: sel0.place ? sel0.n + ' of ' + sel0.place : sel0.n, typeLabel: TL[sel0.t], chLabel: CH[sel0.ch], statusLabel: SL[sel0.s],
+      cta: sel0.s === 'cur' ? 'Enter with party' : sel0.s === 'won' ? 'Replay for loot' : sel0.s === 'hid' ? 'Not yet found' : 'Locked' };
+    const pips = [1,2,3,4,5].map((i) => ({ bg: i <= sel0.threat ? '#d9a646' : 'transparent' }));
+    const rewards = sel0.rw.map((t) => ({ t }));
+    const count = (ch) => { const a = N.filter((n) => n.ch === ch), w = a.filter((n) => n.s === 'won').length; return { count: w + ' of ' + a.length + ' sites', pct: Math.round(100 * w / a.length) }; };
+    const chapters = [
+      { name: 'I · The Ashen March', col: '#c9962e', ...count(1) },
+      { name: 'II · The Drowned Vale', col: '#c9962e', ...count(2) },
+      { name: 'III · The Hollow Crown', col: '#c9962e', ...count(3) }
+    ];
+    const live = sel0.s === 'cur', done = sel0.s === 'won';
+    return { nodes, sel, pips, rewards, chapters,
+      selBadgeBg: sel0.t === 'final' ? '#d9a646' : sel0.t === 'level' ? '#3a2e24' : '#8e1f1f',
+      selBadgeFg: sel0.t === 'final' ? '#221a14' : '#f3e6c4',
+      ctaBg: live ? '#8e1f1f' : done ? '#3a2e24' : '#2a221b', ctaFg: live || done ? '#f3e6c4' : '#8f846f' };
+  }
+}
+</script>
+</body>
+</html>
