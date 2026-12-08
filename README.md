@@ -2,7 +2,7 @@
 
 A co-op, roguelite, isometric 3D dungeon crawler for a small group of friends (2–5 players), set in a fallen medieval kingdom the party is retaking.
 
-**Status:** pre-production. Design is settled for characters, world map and level structure; interactive mock-ups exist; no engine code yet. Next step is a Godot 4 prototype.
+**Status:** prototype. Design is settled for characters, world map and level structure (interactive mock-ups exist). Godot 4.7 project in `game/` has milestone 1: host/join co-op, isometric camera, move/dodge/attack, seeded arena, skeleton waves.
 
 ## One-paragraph pitch
 
@@ -24,9 +24,8 @@ README.md                 this file
 docs/                     design + decision documentation (start at docs/README.md)
 prototypes/stat-graph/    standalone HTML prototype of the stat graph (open in a browser)
 prototypes/world-map-canvas/  source of the map + level generator mock-ups (Claude design canvas files)
+game/                     Godot 4.7 project (open game/project.godot; see game/README.md)
 ```
-
-Engine code (Godot 4, GDScript) will live in `game/` once the prototype starts.
 
 ## Quick links
 

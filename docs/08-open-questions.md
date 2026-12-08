@@ -13,7 +13,7 @@
 | Mystery sites | Perk system design; hidden boss reveal conditions | – |
 | Isle of Ravens | What it is and how it is reached | Mystery, off-route |
 | Levels | Target length per level | Assumed ~6–12 min |
-| Art | Style and asset packs | Proposed low-poly (KayKit/Kenney), not confirmed |
+| Art | Long-term style beyond KayKit placeholders | KayKit in use (decision #21) |
 | Networking | Relay with room codes vs Steam lobbies | ENet direct IP for prototype |
-| Combat | Controls (click-to-move vs WASD), dodge, abilities | Not discussed |
+| Combat | Controls and abilities | Prototype uses WASD + mouse-aim attack + dodge; abilities not designed |
 | Camp hub | Between-run hub and NPCs in a roguelite context | Earlier design had camp NPCs; needs revisit |

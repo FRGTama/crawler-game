@@ -1,6 +1,8 @@
 # 06 · Tech plan
 
-## Engine: Godot 4 (GDScript)
+## Engine: Godot 4.7 (GDScript)
+
+Project lives in `game/`, built and checked against **Godot 4.7.2** (latest stable, Dec 2026).
 
 Why over Unity:
 - Free (MIT), light editor, fast iteration.
@@ -20,15 +22,29 @@ Why over Unity:
 - Host-authoritative. All procedural generation is seeded so clients rebuild identical maps and levels from the seed.
 - Build networking from day 1; retrofitting it later is painful.
 
-## Assets (proposed, not confirmed)
+## Assets (in use)
 
-- Low-poly medieval: KayKit packs (Dungeon Remastered, Adventurers, Skeletons) and Kenney assets.
-- Git LFS for models, textures, audio.
+- **KayKit** (CC0, by Kay Lousberg), glTF `.glb`, textures embedded, licenses in `game/assets/kaykit/`:
+  - Character Pack Adventures 1.0: Knight, Barbarian, Mage, Rogue, Rogue_Hooded (76 animations each)
+  - Character Pack Skeletons 1.0: Skeleton Minion, Rogue, Warrior, Mage (95 animations)
+  - Dungeon Remastered 1.0: 203 modular pieces (floors, walls, pillars, props, torches); 4 m tiles
+- Total ~45 MB, so **no Git LFS yet**; revisit when assets grow.
+
+## Milestone 1 (done, 2026-12-08)
+
+In `game/` (details in `game/README.md`):
+- ENet host/join by IP, port 7777, up to 5 players; command-line `-- --host` / `-- --join=IP` for testing.
+- Isometric orthographic camera (45° yaw, ~35° pitch) following the local player.
+- Player: WASD relative to camera, mouse-aimed melee (25 dmg), dodge roll with invulnerability, 100 HP, respawn after 3 s. Model picked per player from the 5 KayKit adventurers.
+- Seeded 7×7-tile arena from KayKit dungeon pieces: far walls full height with a doorway and torches, camera-side edges low barriers, random pillars and props. Same seed on every peer.
+- Skeleton waves on the host, threat budget `(6 + 3·wave) × (0.6 + 0.2·players)`; minion 2, rogue 3, warrior 4.
+- Windows export preset with Embed PCK (single exe).
+- Verified headless on 4.7.2 (import, host + client session, hits, damage, waves). Not yet verified: rendering, feel, animations in the editor.
 
 ## Prototype scope (smallest playable slice)
 
-1. Isometric camera, movement + dodge, one melee attack, health.
-2. Multiplayer host/join, synced players and enemies.
+1. ~~Isometric camera, movement + dodge, one melee attack, health.~~ done (M1)
+2. ~~Multiplayer host/join, synced players and enemies.~~ done (M1)
 3. Level generator ported to GDScript; 6–8 chunk scenes for one region.
 4. 2 enemy types + spawner using the threat budget.
 5. Run loop: entry → arena → retreat point → mini boss → exit → map.
@@ -41,4 +57,4 @@ Later: full stat graph, 3 regions, merchant/economy, Steam, survival items.
 
 - Remote: https://github.com/FRGTama/crawler-game
 - Planned layout: `game/` (Godot project), `docs/`, `prototypes/`.
-- `.gitignore` covers Godot's `.godot/` cache and export output; `.gitattributes` routes binary assets to LFS.
+- `.gitignore` covers Godot's `.godot/` cache and export output (`build/`).

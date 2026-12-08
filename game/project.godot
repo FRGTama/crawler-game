@@ -1,0 +1,31 @@
+; Engine configuration file.
+; Godot 4.7 project for the crawler-game prototype (milestone 1).
+
+config_version=5
+
+[application]
+
+config/name="Crawler Game"
+config/description="Co-op roguelite isometric dungeon crawler prototype."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+
+[autoload]
+
+Inputs="*res://scripts/inputs.gd"
+Net="*res://scripts/net.gd"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="players"
+3d_physics/layer_3="enemies"
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2

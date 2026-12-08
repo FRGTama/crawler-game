@@ -23,3 +23,7 @@ All decisions made 2026-12-08 unless noted. Newest last.
 | 17 | **Godot 4 + GDScript** | Free, built-in multiplayer, simple single-exe export | Current |
 | 18 | Final build = **single click-and-play `.exe`** (Embed PCK) | User requirement | Current |
 | 19 | Git repo synced to github.com/FRGTama/crawler-game; docs kept in repo for handoff | User request | Current |
+| 20 | Godot project in `game/`, targeting **Godot 4.7** (4.7.2) | User installed latest Godot | Current |
+| 21 | Art: **KayKit** CC0 packs (Adventurers, Skeletons, Dungeon Remastered) | User asked to add assets now; consistent low-poly medieval style, Godot-ready glTF with animations | Current |
+| 22 | Prototype networking: host-authoritative enemies/hits, client-owned player movement | Simple and responsive for a trusted friend group | Current (revisit for cheating/lag later) |
+| 23 | No Git LFS for now | Assets ~45 MB; avoids LFS setup and quotas | Current |
