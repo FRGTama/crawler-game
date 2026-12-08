@@ -1,5 +1,9 @@
 extends CharacterBody3D
 ## Skeleton enemy. The host runs the AI; other peers only show the replicated state.
+## Attacks are telegraphed: a red zone (the real hitbox) appears during the wind-up.
+
+const FX := preload("res://scripts/combat_fx.gd")
+const HEALTH_BAR := preload("res://scripts/health_bar.gd")
 
 ## kind -> [model, max hp, speed, damage, threat cost, attack animation]
 const KINDS := [
@@ -7,22 +11,42 @@ const KINDS := [
 	["Skeleton_Rogue", 35, 4.4, 7, 3, &"Unarmed_Melee_Attack_Kick"],
 	["Skeleton_Warrior", 80, 2.8, 14, 4, &"Unarmed_Melee_Attack_Punch_B"],
 ]
-const ATTACK_RANGE := 1.7
+const ENGAGE_RANGE := 1.7      # starts an attack when a player is this close
+const ATTACK_REACH := 2.3      # hitbox radius
+const ATTACK_MIN_DOT := 0.3    # hitbox half-angle = acos(0.3) ~ 73 degrees
+const ATTACK_INNER := 0.6      # anything this close is hit regardless of angle
 const ATTACK_COOLDOWN := 1.4
-const ATTACK_HIT_DELAY := 0.35
+const ATTACK_HIT_DELAY := 0.35 # wind-up: time between telegraph and damage
+const HIT_STUN := 0.35
 const LOOPING := [&"Idle", &"Running_A", &"Walking_A"]
 
 # Replicated (see Sync node in enemy.tscn).
 var kind: int = 0:
 	set(value):
 		kind = value
+		max_hp = KINDS[value][1]
 		if is_node_ready():
 			_build_model()
-var hp: int = 40
+var max_hp: int = 40
+var hp: int = 40:
+	set(value):
+		var took_damage := value < hp
+		hp = value
+		if took_damage and _health_bar and hp < max_hp:
+			_on_damaged()
 var anim_name: StringName = &"Spawn_Ground"
+var attack_seq: int = 0:
+	set(value):
+		attack_seq = value
+		if is_node_ready() and value > 0:
+			_show_telegraph()
 
 var _anim: AnimationPlayer
 var _model: Node3D
+var _played: StringName = &""
+var _health_bar: Node3D
+var _zone: MeshInstance3D
+var _zone_tween: Tween
 var _attack_cd := 0.0
 var _lock_t := 1.0  # time spent rising out of the ground
 var _dying := false
@@ -34,8 +58,13 @@ static func cost(k: int) -> int:
 
 func _ready() -> void:
 	_build_model()
+	_health_bar = HEALTH_BAR.new()
+	_health_bar.position = Vector3(0, 2.7, 0)
+	add_child(_health_bar)
+	_zone = FX.make_zone(self, ATTACK_REACH, ATTACK_MIN_DOT, ATTACK_INNER, Color(0.95, 0.15, 0.1, 0.0))
+	max_hp = KINDS[kind][1]
 	if multiplayer.is_server():
-		hp = KINDS[kind][1]
+		hp = max_hp
 
 
 func is_dying() -> bool:
@@ -48,6 +77,7 @@ func _build_model() -> void:
 	var scene: PackedScene = load("res://assets/kaykit/skeletons/%s.glb" % KINDS[kind][0])
 	_model = scene.instantiate()
 	$Visual.add_child(_model)
+	_played = &""
 	_anim = _model.find_child("AnimationPlayer", true, false)
 	if _anim:
 		for loop_name: StringName in LOOPING:
@@ -58,8 +88,38 @@ func _build_model() -> void:
 func _physics_process(delta: float) -> void:
 	if multiplayer.is_server():
 		_think(delta)
-	if _anim and _anim.has_animation(anim_name) and _anim.current_animation != anim_name:
+	# Play each requested animation once; one-shots (attack, death) hold their last frame.
+	if _anim and anim_name != _played and _anim.has_animation(anim_name):
 		_anim.play(anim_name, 0.12)
+		_played = anim_name
+
+
+func _on_damaged() -> void:
+	_health_bar.show_value(float(hp) / float(max(max_hp, 1)))
+	FX.flash($Visual, self)
+	# Stagger: restart the hit reaction on every peer, even on back-to-back hits.
+	if hp > 0 and _anim and _anim.has_animation(&"Hit_A"):
+		_anim.play(&"Hit_A", 0.05)
+		_anim.seek(0.0, true)
+		_played = &"Hit_A"
+
+
+func _show_telegraph() -> void:
+	var mat: StandardMaterial3D = _zone.material_override
+	if _zone_tween and _zone_tween.is_valid():
+		_zone_tween.kill()
+	_zone.visible = true
+	mat.albedo_color.a = 0.12
+	_zone_tween = create_tween()
+	_zone_tween.tween_property(mat, "albedo_color:a", 0.35, ATTACK_HIT_DELAY)   # wind-up
+	_zone_tween.tween_property(mat, "albedo_color:a", 0.6, 0.04)                # impact
+	_zone_tween.tween_property(mat, "albedo_color:a", 0.0, 0.25)                # fade
+	_zone_tween.tween_callback(func() -> void: _zone.visible = false)
+	# Restart the attack animation on every peer, even if the last swing used the same one.
+	if _anim and _anim.has_animation(KINDS[kind][5]):
+		_anim.play(KINDS[kind][5], 0.08)
+		_anim.seek(0.0, true)
+		_played = KINDS[kind][5]
 
 
 func _think(delta: float) -> void:
@@ -75,26 +135,34 @@ func _think(delta: float) -> void:
 	var to: Vector3 = target.global_position - global_position
 	to.y = 0.0
 	rotation.y = atan2(to.x, to.z)
-	if to.length() > ATTACK_RANGE:
+	if to.length() > ENGAGE_RANGE:
 		velocity = to.normalized() * float(KINDS[kind][2])
 		anim_name = &"Running_A"
 		move_and_slide()
 		position.y = 0.0
 	elif _attack_cd <= 0.0:
-		_attack(target)
+		_attack()
 	else:
 		anim_name = &"Idle"
 
 
-func _attack(target: Node3D) -> void:
+func _attack() -> void:
 	_attack_cd = ATTACK_COOLDOWN
 	_lock_t = 0.7
 	anim_name = KINDS[kind][5]
+	attack_seq += 1  # replicated: shows the telegraph and swing on every peer
 	await get_tree().create_timer(ATTACK_HIT_DELAY).timeout
-	if _dying or not is_instance_valid(target) or not target.is_inside_tree():
+	if _dying or not is_inside_tree():
 		return
-	if global_position.distance_to(target.global_position) <= ATTACK_RANGE + 0.6:
-		target.receive_damage.rpc_id(target.name.to_int(), int(KINDS[kind][3]))
+	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+	for p in get_tree().get_nodes_in_group("players"):
+		if p.hp <= 0:
+			continue
+		var d: Vector3 = p.global_position - global_position
+		d.y = 0.0
+		var dist := d.length()
+		if dist <= ATTACK_REACH and (dist < ATTACK_INNER or forward.dot(d / dist) >= ATTACK_MIN_DOT):
+			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]))
 
 
 func _nearest_player() -> Node3D:
@@ -114,13 +182,14 @@ func _nearest_player() -> Node3D:
 func apply_damage(amount: int) -> void:
 	if _dying:
 		return
-	hp -= amount
-	if hp <= 0:
+	hp = max(hp - amount, 0)
+	if hp == 0:
 		_dying = true
 		anim_name = &"Death_A"
 		$CollisionShape3D.set_deferred("disabled", true)
 		await get_tree().create_timer(1.6).timeout
-		queue_free()
+		if is_inside_tree():
+			queue_free()
 	else:
 		anim_name = &"Hit_A"
-		_lock_t = 0.35
+		_lock_t = HIT_STUN

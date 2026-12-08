@@ -6,7 +6,13 @@ Godot **4.7** (standard build, GDScript). Open `game/project.godot` in the Godot
 
 - **F5** (or the Play button) runs `scenes/main.tscn`.
 - Menu: **Host game** (you play and others join you) or **Join game** with the host's IP. Port **7777** (UDP).
-- Controls: **WASD** move · **Left click / J** attack (aims at the mouse) · **Space / Shift** dodge (invulnerable while rolling).
+- **Tavern lobby ("The Last Hearth"):** everyone spawns in a 3D tavern and can walk around; party list top-left.
+  - The host walks to the **War Table** and presses **E** to open level select:
+    - **Practice room**: the test arena with endless skeleton waves, for tuning mechanics.
+    - **Campaign**: greyed out until the kingdom map is built.
+  - Guests near the war table see "The host chooses the level".
+- In the practice room the host presses **Esc** (or "Back to lobby") to bring everyone back to the tavern. Friends who join mid-session drop straight into the current room.
+- Controls: **E** interact · **WASD** move · **Left click / J** attack (aims at the mouse) · **Space / Shift** dodge (invulnerable while rolling).
 - Skeleton waves spawn from the north half of the room; clear a wave and a bigger one comes 3 s later. Dying respawns you after 3 s.
 
 ### Test multiplayer on one PC
@@ -33,13 +39,26 @@ scenes/player.tscn     player body + replication
 scenes/enemy.tscn      skeleton body + replication
 scripts/inputs.gd      input actions (registered in code)
 scripts/net.gd         ENet host/join
-scripts/main.gd        menu/HUD, level seed, waves, hit resolution (host)
-scripts/arena.gd       seeded 7x7-tile room from KayKit dungeon pieces
+scripts/main.gd        menu, lobby, level select, HUD, level seed, waves, hit resolution (host)
+scripts/arena.gd       tavern lobby (fixed layout, war table) + seeded 7x7-tile practice room
 scripts/player.gd      movement, dodge, attack, damage, respawn
 scripts/enemy.gd       skeleton AI (host only), damage, death
 scripts/iso_camera.gd  orthographic 45-degree follow camera
+scripts/combat_fx.gd   hitbox zone meshes + white hit flash
+scripts/health_bar.gd  enemy HP bar (shows on damage, fades after 2 s)
 assets/kaykit/         CC0 models (characters, skeletons, dungeon) + licenses
 ```
+
+## Tuning combat
+
+All numbers are constants at the top of the scripts:
+- `scripts/player.gd`: speed, dodge (`DODGE_SPEED` × `DODGE_TIME` = distance), attack cooldown/damage, `MELEE_RANGE` / `MELEE_MIN_DOT` / `MELEE_INNER` (sword hitbox, also drawn as the blue arc), `HIT_STUN`.
+- `scripts/enemy.gd`: per-type hp/speed/damage in `KINDS`, `ATTACK_REACH` / `ATTACK_MIN_DOT` / `ATTACK_INNER` (red zone), `ATTACK_HIT_DELAY` (wind-up), `HIT_STUN`.
+- `scripts/health_bar.gd`: `SHOW_TIME` (2 s) and `FADE_TIME`.
+
+## Test shortcuts
+
+Command-line args after `--`: `--host` (host and open the lobby), `--host --practice` (go straight to the practice room), `--join=127.0.0.1`.
 
 ## Networking model (prototype)
 

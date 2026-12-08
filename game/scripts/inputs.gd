@@ -1,6 +1,6 @@
 extends Node
 ## Registers input actions in code so the project file stays readable.
-## Move: WASD / arrows. Attack: left mouse / J. Dodge: Space / Shift.
+## Move: WASD / arrows. Attack: left mouse / J. Dodge: Space / Shift. Interact: E.
 
 const KEYS := {
 	"move_up": [KEY_W, KEY_UP],
@@ -9,6 +9,7 @@ const KEYS := {
 	"move_right": [KEY_D, KEY_RIGHT],
 	"attack": [KEY_J],
 	"dodge": [KEY_SPACE, KEY_SHIFT],
+	"interact": [KEY_E],
 }
 
 

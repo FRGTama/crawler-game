@@ -27,3 +27,6 @@ All decisions made 2026-12-08 unless noted. Newest last.
 | 21 | Art: **KayKit** CC0 packs (Adventurers, Skeletons, Dungeon Remastered) | User asked to add assets now; consistent low-poly medieval style, Godot-ready glTF with animations | Current |
 | 22 | Prototype networking: host-authoritative enemies/hits, client-owned player movement | Simple and responsive for a trusted friend group | Current (revisit for cheating/lag later) |
 | 23 | No Git LFS for now | Assets ~45 MB; avoids LFS setup and quotas | Current |
+| 24 | Host/join leads to a **lobby with level select**; the test arena becomes the **Practice room** for tuning mechanics (2026-12-09) | User request | Current |
+| 26 | Combat readability first: damage-triggered enemy HP bars (2 s fade), white hit flash on all entities, visible player and enemy hitboxes, shorter dodge (2.4 m), keep stagger | User request after playtest ("combat is a bit meh, no indicators") | Current |
+| 25 | Lobby is a walkable **3D tavern**, not a menu; level select happens at the **War Table** (host, E key) | User wanted a tavern lobby | Current |

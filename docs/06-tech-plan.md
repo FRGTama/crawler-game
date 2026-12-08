@@ -39,6 +39,14 @@ In `game/` (details in `game/README.md`):
 - Seeded 7×7-tile arena from KayKit dungeon pieces: far walls full height with a doorway and torches, camera-side edges low barriers, random pillars and props. Same seed on every peer.
 - Skeleton waves on the host, threat budget `(6 + 3·wave) × (0.6 + 0.2·players)`; minion 2, rogue 3, warrior 4.
 - Windows export preset with Embed PCK (single exe).
+- **Combat feedback pass 1** (added 2026-12-09):
+  - Enemy health bar appears on damage, fades 2 s after the last hit.
+  - Every entity flashes white when damaged; hit stagger kept (Hit_A, 0.35 s enemies / 0.3 s players), replayed on back-to-back hits.
+  - Player swing shows its real hitbox as a faint blue arc on the ground (range 2.6 m, ±70°, plus 0.8 m all-round); brightens on the hit frame.
+  - Enemy attacks show their real hitbox as a red zone during the 0.35 s wind-up (range 2.3 m, ±73°, plus 0.6 m all-round). Enemy hits now use that zone and can hit every player inside it.
+  - Dodge shortened from 4.8 m to 2.4 m (12 m/s for 0.2 s).
+  - Fixed: one-shot animations (death, attack) replaying 2–3 times.
+- **Tavern lobby + level select** (added 2026-12-09): host/join → everyone spawns in a 3D tavern ("The Last Hearth", built from KayKit furniture) → host walks to the **War Table**, presses E → **Practice room** (test arena, endless waves; Esc returns everyone to the tavern) or Campaign (disabled placeholder). Late joiners enter whatever is running.
 - Verified headless on 4.7.2 (import, host + client session, hits, damage, waves). Not yet verified: rendering, feel, animations in the editor.
 
 ## Prototype scope (smallest playable slice)

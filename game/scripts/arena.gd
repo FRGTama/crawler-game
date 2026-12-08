@@ -1,27 +1,38 @@
 extends Node3D
-## Builds a seeded arena room from KayKit Dungeon pieces.
-## Milestone 1 stand-in for the chunk stitcher in docs/05-level-design.md:
-## one 7x7-tile room, same seed -> same room on every peer.
+## Builds rooms from KayKit Dungeon pieces:
+## - build(seed): the practice arena, a seeded 7x7-tile room (same seed -> same room on every peer).
+##   Stand-in for the chunk stitcher in docs/05-level-design.md.
+## - build_tavern(): the lobby tavern, a fixed hand-placed room with the war table (level select).
+
+enum Mode { NONE, ARENA, TAVERN }
 
 const TILE := 4.0
 const N := 7  # tiles per side
 const HALF := TILE * N / 2.0  # 14 m
 const DUNGEON := "res://assets/kaykit/dungeon/%s.glb"
 
+var mode := Mode.NONE
+var war_table_pos := Vector3.ZERO
 var pillar_cells: Array[Vector2i] = []
 var _rng := RandomNumberGenerator.new()
 var _cache := {}
 
 
 func build(level_seed: int) -> void:
-	for c in get_children():
-		c.queue_free()
-	pillar_cells.clear()
+	clear()
+	mode = Mode.ARENA
 	_rng.seed = level_seed
 	_build_floor()
 	_build_walls()
 	_build_pillars()
 	_build_props()
+
+
+func clear() -> void:
+	for c in get_children():
+		c.queue_free()
+	pillar_cells.clear()
+	mode = Mode.NONE
 
 
 ## Cell centre in world space. Cells run 0..N-1 on x (west->east) and z (north->south).
@@ -41,6 +52,8 @@ func enemy_spawn_points() -> Array[Vector3]:
 
 
 func player_spawn_point(index: int) -> Vector3:
+	if mode == Mode.TAVERN:
+		return Vector3(-1.0 + 1.8 * (index % 5), 0.0, 1.5)
 	return Vector3(-4.0 + 2.0 * (index % 5), 0.0, HALF - 4.0)
 
 
@@ -136,3 +149,108 @@ func _build_props() -> void:
 		var pos := Vector3(along, 0, -HALF + 1.6) if on_north else Vector3(-HALF + 1.6, 0, along)
 		_piece(props[_rng.randi() % props.size()], pos, _rng.randf_range(0, 360))
 		_box(Vector3(1.6, 2, 1.6), pos + Vector3(0, 1, 0))
+
+
+# ---------------------------------------------------------------- tavern (lobby)
+
+const TAV_W := 10.0  # half width (x), 5 tiles
+const TAV_D := 8.0   # half depth (z), 4 tiles
+
+
+func build_tavern() -> void:
+	clear()
+	mode = Mode.TAVERN
+	# Floor: alternating light/dark planks.
+	for ix in 5:
+		for iz in 4:
+			var piece := "floor_wood_large" if (ix + iz) % 2 == 0 else "floor_wood_large_dark"
+			_piece(piece, Vector3(-TAV_W + 2.0 + 4.0 * ix, 0, -TAV_D + 2.0 + 4.0 * iz), 90.0 * ((ix * 3 + iz) % 2))
+	_box(Vector3(TAV_W * 2, 1, TAV_D * 2), Vector3(0, -0.5, 0))
+
+	# Far walls (north, west) full height; camera-side edges low barriers.
+	var north := ["wall_shelves", "wall_window_open", "wall", "wall_window_open", "wall_shelves"]
+	for i in 5:
+		_piece(north[i], Vector3(-TAV_W + 2.0 + 4.0 * i, 0, -TAV_D), 0.0)
+		_piece("barrier", Vector3(-TAV_W + 2.0 + 4.0 * i, 0, TAV_D), 0.0)
+	var west := ["wall", "wall_doorway", "wall_window_open", "wall"]
+	for i in 4:
+		_piece(west[i], Vector3(-TAV_W, 0, -TAV_D + 2.0 + 4.0 * i), 90.0)
+		_piece("barrier", Vector3(TAV_W, 0, -TAV_D + 2.0 + 4.0 * i), 90.0)
+	for corner in [Vector3(-TAV_W, 0, -TAV_D), Vector3(TAV_W, 0, -TAV_D), Vector3(-TAV_W, 0, TAV_D), Vector3(TAV_W, 0, TAV_D)]:
+		_piece("pillar", corner)
+	_box(Vector3(TAV_W * 2 + 2, 4, 1), Vector3(0, 2, -TAV_D))
+	_box(Vector3(TAV_W * 2 + 2, 4, 1), Vector3(0, 2, TAV_D))
+	_box(Vector3(1, 4, TAV_D * 2 + 2), Vector3(-TAV_W, 2, 0))
+	_box(Vector3(1, 4, TAV_D * 2 + 2), Vector3(TAV_W, 2, 0))
+
+	# Bar counter along the north wall, kegs behind it, stools in front.
+	for x in [-6.0, -2.0]:
+		_piece("table_long", Vector3(x, 0, -4.5), 90.0)
+	_box(Vector3(8.0, 1.2, 2.0), Vector3(-4.0, 0.6, -4.5))
+	_piece("bottle_A_brown", Vector3(-7.2, 1.0, -4.6))
+	_piece("bottle_B_green", Vector3(-6.6, 1.0, -4.3))
+	_piece("candle_triple", Vector3(-4.6, 1.0, -4.6))
+	_piece("bottle_A_labeled_green", Vector3(-2.2, 1.0, -4.4))
+	_piece("plate_stack", Vector3(-0.8, 1.0, -4.6))
+	_piece("keg_decorated", Vector3(-5.2, 0, -6.6))
+	_piece("barrel_large_decorated", Vector3(-1.2, 0, -6.7))
+	_box(Vector3(7.0, 2.2, 2.0), Vector3(-3.5, 1.1, -6.6))
+	for x in [-7.2, -5.6, -4.0, -2.4, -0.8]:
+		_piece("stool", Vector3(x, 0, -3.0))
+
+	# Dining tables with chairs.
+	_dining_table("table_medium_tablecloth_decorated_B", Vector3(-5.5, 0, 2.0), 1.0)
+	_dining_table("table_medium_tablecloth_decorated_B", Vector3(-5.5, 0, 6.0), 1.0)
+	_piece("table_small_decorated_A", Vector3(-1.5, 0, 6.0))
+	_box(Vector3(1.1, 1.2, 1.2), Vector3(-1.5, 0.6, 6.0))
+	_piece("stool", Vector3(-2.4, 0, 6.0))
+	_piece("stool", Vector3(-0.6, 0, 6.0))
+
+	# War table: level select. Banners and the gold chest mark it.
+	war_table_pos = Vector3(5.5, 0, -3.0)
+	_piece("table_long_tablecloth_decorated_A", war_table_pos, 90.0)
+	_box(Vector3(4.2, 1.2, 2.2), war_table_pos + Vector3(0, 0.6, 0))
+	_piece("banner_patternA_red", Vector3(4.0, 0, -TAV_D + 0.1))
+	_piece("banner_patternA_red", Vector3(7.0, 0, -TAV_D + 0.1))
+	_piece("chest_gold", Vector3(8.6, 0, -5.8), -30.0)
+	var label := Label3D.new()
+	label.text = "War Table"
+	label.font_size = 64
+	label.pixel_size = 0.012
+	label.outline_size = 14
+	label.modulate = Color(1.0, 0.85, 0.45)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = war_table_pos + Vector3(0, 2.9, 0)
+	add_child(label)
+	var glow := OmniLight3D.new()
+	glow.light_color = Color(1.0, 0.75, 0.4)
+	glow.light_energy = 2.5
+	glow.omni_range = 6.0
+	glow.position = war_table_pos + Vector3(0, 2.5, 0.5)
+	add_child(glow)
+
+	# Corner clutter.
+	_piece("barrel_small_stack", Vector3(-8.8, 0, 6.8))
+	_piece("crates_stacked", Vector3(8.4, 0, 6.6), 20.0)
+	_box(Vector3(2.2, 2, 2.2), Vector3(8.4, 1, 6.6))
+	_piece("trunk_large_A", Vector3(8.8, 0, 2.5), -90.0)
+	_box(Vector3(1.4, 1.0, 1.6), Vector3(8.8, 0.5, 2.5))
+
+	# Warm light: wall torches plus a hearth-like glow over the dining area.
+	for x in [-6.0, 2.0, 6.0]:
+		_torch(Vector3(x, 2.2, -TAV_D + 0.5), 0.0)
+	for z in [-4.0, 4.0]:
+		_torch(Vector3(-TAV_W + 0.5, 2.2, z), 90.0)
+	var hearth := OmniLight3D.new()
+	hearth.light_color = Color(1.0, 0.6, 0.3)
+	hearth.light_energy = 1.6
+	hearth.omni_range = 10.0
+	hearth.position = Vector3(-4.0, 3.0, 4.0)
+	add_child(hearth)
+
+
+func _dining_table(piece: String, pos: Vector3, rot: float) -> void:
+	_piece(piece, pos, rot)
+	_box(Vector3(2.0, 1.2, 2.0), pos + Vector3(0, 0.6, 0))
+	for off in [Vector3(-1.5, 0, 0), Vector3(1.5, 0, 0)]:
+		_piece("chair", pos + off, 90.0 if off.x < 0 else -90.0)
