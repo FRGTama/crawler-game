@@ -49,10 +49,12 @@ func _on_connected() -> void:
 
 func _on_connection_failed() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	Progress.reset()
 	status_changed.emit("Connection failed")
 
 
 func _on_server_disconnected() -> void:
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+	Progress.reset()
 	status_changed.emit("The host left the game")
 	get_tree().reload_current_scene()

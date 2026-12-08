@@ -11,6 +11,7 @@ const KINDS := [
 	["Skeleton_Rogue", 35, 4.4, 7, 3, &"Unarmed_Melee_Attack_Kick"],
 	["Skeleton_Warrior", 80, 2.8, 14, 4, &"Unarmed_Melee_Attack_Punch_B"],
 ]
+const XP_REWARD := [10, 15, 25]  # per kind: minion, rogue, warrior
 const ENGAGE_RANGE := 1.7      # starts an attack when a player is this close
 const ATTACK_REACH := 2.3      # hitbox radius
 const ATTACK_MIN_DOT := 0.3    # hitbox half-angle = acos(0.3) ~ 73 degrees
@@ -50,6 +51,7 @@ var _zone_tween: Tween
 var _attack_cd := 0.0
 var _lock_t := 1.0  # time spent rising out of the ground
 var _dying := false
+var damage_by := {}  # host only: peer id -> damage dealt, for damage-weighted XP
 
 
 static func cost(k: int) -> int:
@@ -164,7 +166,7 @@ func _attack() -> void:
 		d.y = 0.0
 		var dist := d.length()
 		if dist <= ATTACK_REACH and (dist < ATTACK_INNER or forward.dot(d / dist) >= ATTACK_MIN_DOT):
-			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]))
+			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]), global_position)
 
 
 func _nearest_player() -> Node3D:
@@ -181,12 +183,16 @@ func _nearest_player() -> Node3D:
 
 
 ## Host only. Called by Main when a player's swing connects.
-func apply_damage(amount: int) -> void:
+func apply_damage(amount: int, attacker: int = 0) -> void:
 	if _dying:
 		return
+	var dealt := mini(amount, hp)
+	if attacker != 0:
+		damage_by[attacker] = damage_by.get(attacker, 0) + dealt
 	hp = max(hp - amount, 0)
 	if hp == 0:
 		_dying = true
+		get_tree().current_scene.award_xp(XP_REWARD[kind], damage_by)
 		anim_name = &"Death_A"
 		$CollisionShape3D.set_deferred("disabled", true)
 		await get_tree().create_timer(1.6).timeout

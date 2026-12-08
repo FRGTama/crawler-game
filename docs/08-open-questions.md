@@ -16,4 +16,7 @@
 | Art | Long-term style beyond KayKit placeholders | KayKit in use (decision #21) |
 | Networking | Relay with room codes vs Steam lobbies | ENet direct IP for prototype |
 | Combat | Controls and abilities | Prototype uses WASD + mouse-aim attack + dodge; abilities not designed |
+| Progression | Persist between sessions (save file)? XP curve, level cap | Session-only for now |
+| Keystones | Implement keystone effects; which non-wired stats to wire next | Display-only |
+| Block | Stamina/durability cost? Parry window (Duelist)? | Unlimited block for now |
 | Camp hub | Between-run hub and NPCs in a roguelite context | Earlier design had camp NPCs; needs revisit |

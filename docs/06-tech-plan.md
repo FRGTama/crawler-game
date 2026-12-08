@@ -50,6 +50,8 @@ In `game/` (details in `game/README.md`):
 - **Tavern lobby + level select** (added 2026-12-09): host/join → everyone spawns in a 3D tavern ("The Last Hearth", built from KayKit furniture) → host walks to the **War Table**, presses E → **Practice room** (test arena, endless waves; Esc returns everyone to the tavern) or Campaign (disabled placeholder). Late joiners enter whatever is running.
 - Verified headless on 4.7.2 (import, host + client session, hits, damage, waves). Not yet verified: rendering, feel, animations in the editor.
 
+- **Progression + block** (added 2026-12-09): XP from kills (host computes, damage-weighted or shared, host toggle in tavern), levels, Tab stat graph screen (full graph, origins; stats only from nodes), stats applied to the local player; right-click block. Verified headless (XP both modes, block front/back) and rendered HUD + graph.
+
 ## Prototype scope (smallest playable slice)
 
 1. ~~Isometric camera, movement + dodge, one melee attack, health.~~ done (M1)
@@ -58,7 +60,7 @@ In `game/` (details in `game/README.md`):
 4. 2 enemy types + spawner using the threat budget.
 5. Run loop: entry → arena → retreat point → mini boss → exit → map.
 6. Map screen with 1 region from the kingdom generator.
-7. Stat graph with ~15 nodes and 1 gate.
+7. ~~Stat graph~~ done: full 70-node graph (keystone effects pending).
 
 Later: full stat graph, 3 regions, merchant/economy, Steam, survival items.
 

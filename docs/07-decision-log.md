@@ -9,7 +9,7 @@ All decisions made 2026-12-08 unless noted. Newest last.
 | 3 | Lobby-based co-op loop; picked "The Descent" (persistent mine) from 8 ideas | Friends play Lethal Company, Minecraft, Muck, The Forest, CS2 | Superseded; kept as flavour |
 | 4 | Co-op dungeon clearing on a world map with unlocks, mini, hidden and final bosses; reference Minecraft Dungeons | User direction | Current |
 | 5 | **No classes**; Origins with perk + drawback | Flexibility with diversity | Current |
-| 6 | **PoE-style web stat graph**; gates lock other branches; subclasses inside branches; free stat points | User wanted PoE-like "choose a path and lock" behaviour, not a 1:1 copy | Current |
+| 6 | **PoE-style web stat graph**; gates lock other branches; subclasses inside branches; free stat points (removed by #31) | User wanted PoE-like "choose a path and lock" behaviour, not a 1:1 copy | Current |
 | 7 | Each branch has **3 subclasses** and more approach routes into them | Avoid bias; more options leading into subclasses | Current |
 | 8 | World map: medieval kingdom, "retaking a fallen kingdom" flavour | User direction | Current |
 | 9 | **Roguelite** runs (new map each run) | User choice over persistent campaign | Current |
@@ -33,3 +33,5 @@ All decisions made 2026-12-08 unless noted. Newest last.
 | 28 | No pre-hit hitbox preview: player trail starts with the blade's sweep, enemy zone appears only at impact | User request | Current |
 | 29 | Player swing shows a **white slash trail behind the blade** instead of a ground hitbox shape | User clarified they wanted a sword trail effect | Current |
 | 25 | Lobby is a walkable **3D tavern**, not a menu; level select happens at the **War Table** (host, E key) | User wanted a tavern lobby | Current |
+| 30 | **XP, levels, stat graph in-game, block** (2026-12-09): XP split host-toggleable (damage-weighted default / shared); progression per player, kept until leaving the session; full 70-node graph screen (Tab), HP/damage/melee/crit/speed/armor/attack speed wired, other stats display-only; right-click block: front half, no damage, slows to 40%, block stagger = half of hit stagger | User request + answers | Current |
+| 31 | **No free stat points**: stats come only from stat-graph nodes (PoE-style); 1 graph point per level | User: stats shouldn't be upgradable independently of the path | Current (replaces free points from #30) |

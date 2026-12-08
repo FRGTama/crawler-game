@@ -1,5 +1,6 @@
 extends CharacterBody3D
-## Player: isometric movement, dodge roll and melee attack.
+## Player: isometric movement, dodge roll, melee attack and block.
+## Stats come from the local Progress autoload (level, stat graph) and are applied on the owner.
 ## Each peer owns and simulates its own player (prototype: client-authoritative movement).
 ## The host resolves hits on enemies; enemies damage players through receive_damage().
 
@@ -12,8 +13,15 @@ const DODGE_COOLDOWN := 0.8
 const ATTACK_COOLDOWN := 0.55
 const ATTACK_DAMAGE := 25
 const HIT_STUN := 0.3
-const MAX_HP := 100
+const MAX_HP := 100           # base; the real max comes from Progress.stats().hp
 const RESPAWN_TIME := 3.0
+const CRIT_MULT := 1.5
+
+## Block (hold right mouse / K): slows you, stops all damage from the front half, and a blocked hit
+## staggers you for half as long as a real hit (recovers twice as fast).
+const BLOCK_SPEED_MULT := 0.4
+const BLOCK_MIN_DOT := 0.0    # attacker must be in front: dot(facing, to_attacker) > this
+const BLOCK_STUN := HIT_STUN / 2.0
 
 ## Sword sweep timing, used by the host's hit check (main.gd).
 ## SWING_CURVE is the sword tip's angle (degrees, 0 = straight ahead, + = character's left) over time
@@ -28,7 +36,7 @@ const MODELS := ["Knight", "Barbarian", "Mage", "Rogue", "Rogue_Hooded"]
 ## Extra weapons baked into the KayKit models; each model keeps one loadout visible.
 const HIDDEN_PARTS := ["1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "2H_Sword",
 	"1H_Axe_Offhand", "2H_Axe", "Mug", "Spellbook_open", "2H_Staff", "1H_Crossbow", "2H_Crossbow", "Throwable"]
-const LOOPING := [&"Idle", &"Running_A"]
+const LOOPING := [&"Idle", &"Running_A", &"Blocking"]
 const WEAPONS := ["1H_Sword", "1H_Axe", "1H_Wand", "Knife"]  # the weapon each model keeps visible
 
 ## Slash trail: a white ribbon left behind by the blade during the sweep only (nothing in the wind-up).
@@ -51,8 +59,16 @@ var attack_seq: int = 0:  # bumps every swing so other peers replay it and draw 
 var display_name: String = "":
 	set(value):
 		display_name = value
-		if is_node_ready():
-			$NameTag.text = value
+		_update_tag()
+var block_seq: int = 0:  # bumps on every blocked hit so all peers replay the block reaction
+	set(value):
+		block_seq = value
+		if is_node_ready() and value > 0:
+			_on_blocked()
+var level: int = 1:
+	set(value):
+		level = value
+		_update_tag()
 
 var spawn_point := Vector3.ZERO
 var _anim: AnimationPlayer
@@ -67,6 +83,14 @@ var _attack_cd := 0.0
 var _lock_t := 0.0
 var _dodge_dir := Vector3.FORWARD
 var _dead := false
+var _blocking := false
+var max_hp := MAX_HP
+# Multipliers from stats (owner only).
+var _speed_mult := 1.0
+var _dmg_mult := 1.0
+var _crit := 0.05
+var _aspd_mult := 1.0
+var _armor := 0.0
 
 
 func _enter_tree() -> void:
@@ -82,12 +106,38 @@ func _ready() -> void:
 	_trail.material_override = _trail_material()
 	_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_trail)
-	$NameTag.text = display_name
+	_update_tag()
 	if is_multiplayer_authority():
 		# The owner places itself: spawn-time position from the host is not applied to owner-synced nodes.
 		global_position = get_tree().current_scene.arena.player_spawn_point(get_index())
 		display_name = Net.local_name
+		Progress.changed.connect(_apply_stats)
+		_apply_stats()
+		hp = max_hp
 	spawn_point = global_position
+
+
+func _update_tag() -> void:
+	if is_node_ready():
+		$NameTag.text = "Lv %d  %s" % [level, display_name]
+
+
+## Owner: pull totals from the stat graph into gameplay numbers.
+func _apply_stats() -> void:
+	var st := Progress.stats()
+	level = Progress.level
+	max_hp = maxi(1, int(st.get("hp", MAX_HP)))
+	hp = mini(hp, max_hp)
+	_speed_mult = maxf(0.2, 1.0 + st.get("speed", 0.0) / 100.0)
+	_dmg_mult = maxf(0.1, 1.0 + (st.get("dmg", 0.0) + st.get("melee", 0.0)) / 100.0)
+	_crit = clampf(st.get("crit", 5.0) / 100.0, 0.0, 1.0)
+	_aspd_mult = maxf(0.2, 1.0 + st.get("aspd", 0.0) / 100.0)
+	_armor = st.get("armor", 0.0)
+
+
+func _ui_open() -> bool:
+	var main := get_tree().current_scene
+	return main != null and main.get("ui_open") == true
 
 
 func is_dead() -> bool:
@@ -132,22 +182,30 @@ func _local_control(delta: float) -> void:
 	if _dead:
 		return
 	var dir := _input_direction()
+	var ui := _ui_open()
 	if _dodge_t > 0.0:
 		_dodge_t -= delta
 		velocity = _dodge_dir * DODGE_SPEED
 	else:
-		if Input.is_action_just_pressed("dodge") and _dodge_cd <= 0.0:
+		var was_blocking := _blocking
+		_blocking = not ui and Input.is_action_pressed("block") and (_lock_t <= 0.0 or was_blocking)
+		if not ui and Input.is_action_just_pressed("dodge") and _dodge_cd <= 0.0:
+			_blocking = false
 			_dodge_dir = dir if dir.length() > 0.1 else facing()
 			_dodge_t = DODGE_TIME
 			_dodge_cd = DODGE_COOLDOWN
 			_lock_t = DODGE_TIME
 			_face(_dodge_dir)
 			anim_name = &"Dodge_Forward"
-		elif Input.is_action_just_pressed("attack") and _attack_cd <= 0.0:
+		elif not ui and not _blocking and Input.is_action_just_pressed("attack") and _attack_cd <= 0.0:
 			_attack()
-		var speed := SPEED * (0.3 if _lock_t > 0.0 else 1.0)
+		var speed := SPEED * _speed_mult * (0.3 if _lock_t > 0.0 else 1.0) * (BLOCK_SPEED_MULT if _blocking else 1.0)
 		velocity = dir * speed
-		if _lock_t <= 0.0:
+		if _blocking:
+			_face_mouse()  # hold the shield toward the cursor
+			if _lock_t <= 0.0:
+				anim_name = &"Blocking"
+		elif _lock_t <= 0.0:
 			if dir.length() > 0.1:
 				_face(dir)
 				anim_name = &"Running_A"
@@ -171,21 +229,28 @@ func _input_direction() -> Vector3:
 	return (right.normalized() * input.x - forward.normalized() * input.y).normalized()
 
 
-func _attack() -> void:
+func _face_mouse() -> void:
 	var aim: Variant = _mouse_ground_point()
 	if aim != null:
 		var to: Vector3 = aim - global_position
 		to.y = 0.0
 		if to.length() > 0.2:
 			_face(to.normalized())
-	_attack_cd = ATTACK_COOLDOWN
+
+
+func _attack() -> void:
+	_face_mouse()
+	_attack_cd = ATTACK_COOLDOWN / _aspd_mult
 	_lock_t = 0.45
 	anim_name = ATTACK_ANIM
 	attack_seq += 1
 	_show_swing()
 	await get_tree().create_timer(swing_start()).timeout
 	if not _dead and is_inside_tree():
-		get_tree().current_scene.request_melee.rpc_id(1, global_position, facing(), ATTACK_DAMAGE)
+		var dmg := ATTACK_DAMAGE * _dmg_mult
+		if randf() < _crit:
+			dmg *= CRIT_MULT
+		get_tree().current_scene.request_melee.rpc_id(1, global_position, facing(), int(round(dmg)))
 
 
 ## Runs on every peer when hp drops: white flash, and the stagger animation restarts even on back-to-back hits.
@@ -195,6 +260,21 @@ func _on_damaged() -> void:
 		_anim.play(&"Hit_A", 0.05)
 		_anim.seek(0.0, true)
 		_played = &"Hit_A"
+
+
+func _on_blocked() -> void:
+	if _anim and _anim.has_animation(&"Block_Hit"):
+		_anim.play(&"Block_Hit", 0.05)
+		_anim.seek(0.0, true)
+		_played = &"Block_Hit"
+
+
+## Host -> owner: XP for a kill (see main.gd _award_xp).
+@rpc("any_peer", "call_local", "reliable")
+func gain_xp(amount: int) -> void:
+	if multiplayer.get_remote_sender_id() != 1 or not is_multiplayer_authority():
+		return
+	Progress.add_xp(amount)
 
 
 ## Restarts the swing animation; the slash trail follows the blade once the sweep begins.
@@ -304,13 +384,23 @@ func _face(dir: Vector3) -> void:
 
 
 ## Called by the host when an enemy hits this player. Runs on the owning peer.
+## from_pos is the attacker's position (used for blocking).
 @rpc("any_peer", "call_local", "reliable")
-func receive_damage(amount: int) -> void:
+func receive_damage(amount: int, from_pos: Vector3) -> void:
 	if multiplayer.get_remote_sender_id() != 1:
 		return
 	if not is_multiplayer_authority() or _dead or _dodge_t > 0.0:
 		return
-	hp = max(hp - amount, 0)
+	var to_attacker := from_pos - global_position
+	to_attacker.y = 0.0
+	if _blocking and to_attacker.length() > 0.01 and facing().dot(to_attacker.normalized()) > BLOCK_MIN_DOT:
+		anim_name = &"Block_Hit"
+		_lock_t = BLOCK_STUN
+		block_seq += 1
+		return
+	# Armor: 50 armor halves damage; negative armor increases it.
+	var reduced := amount * 50.0 / maxf(10.0, 50.0 + _armor)
+	hp = max(hp - int(round(reduced)), 0)
 	if hp == 0:
 		_die()
 	else:
@@ -325,7 +415,7 @@ func _die() -> void:
 	await get_tree().create_timer(RESPAWN_TIME).timeout
 	if not is_inside_tree():
 		return
-	hp = MAX_HP
+	hp = max_hp
 	global_position = spawn_point
 	_dead = false
 	anim_name = &"Idle"

@@ -19,6 +19,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 
 Inputs="*res://scripts/inputs.gd"
 Net="*res://scripts/net.gd"
+Progress="*res://scripts/progress.gd"
 
 [display]
 

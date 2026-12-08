@@ -4,7 +4,7 @@
 
 - **No classes.** Players choose an **Origin**, then grow on a **web-shaped stat graph** inspired by Path of Exile (referenced, not copied 1:1).
 - Taking a branch **gate** commits you to that branch (locks the others). Inside the branch you can mix its three subclasses freely.
-- Separate **free stat points** each level (STR / DEX / INT / VIT) can go anywhere.
+- No separate stat points (removed 2026-12-09, decision #31): stats come only from graph nodes.
 
 Why: the user wants flexibility (level anywhere) but still diversity (commitment creates distinct builds). Gates give the "once you choose a path it locks" behaviour the user remembered from PoE-like trees.
 
@@ -53,11 +53,19 @@ Warlord was added partly because party auras suit co-op.
 
 ## Prototype rules (as implemented)
 
-- Graph points = level + 1. Free stat points = (level − 1) × 3.
+- Graph points = level + 1. No separate stat points: all stats come from graph nodes (like Path of Exile), so the path to your subclass decides your stats.
 - A node can be allocated if adjacent to an owned node and not locked.
 - Refund allowed if the rest of the allocation stays connected to the origin.
 - Changing origin resets the graph.
 - Toggle in the prototype: lock to **1 branch** or allow **2 branches** (hybrid). Not decided.
+
+## In-game implementation (2026-12-09)
+
+- `game/scripts/stat_graph.gd` (data/layout), `progress.gd` (autoload state), `stat_graph_ui.gd` (Tab screen).
+- Lock mode: **1 branch** (strict) in the game.
+- Base: 100 HP, 5% crit. Everything else from origin + nodes.
+- XP to next level = 25 + 25 × level (50, 75, 100, …).
+- Wired stats: hp, dmg, melee, crit (×1.5 damage), speed, armor (50 armor halves damage), aspd. Others display only; keystone effects not implemented.
 
 ## Open
 

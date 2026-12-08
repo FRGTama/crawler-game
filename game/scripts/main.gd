@@ -11,6 +11,8 @@ const ENEMY_SCRIPT := preload("res://scripts/enemy.gd")
 const PLAYER_SCRIPT := preload("res://scripts/player.gd")
 const WAVE_DELAY := 3.0
 const WAR_TABLE_RANGE := 3.6
+const STAT_GRAPH_UI := preload("res://scripts/stat_graph_ui.gd")
+enum XpMode {WEIGHTED, SHARED}
 
 @onready var arena: Node3D = $Arena
 @onready var players: Node3D = $Players
@@ -24,6 +26,8 @@ var lobby_names := {}  # peer id -> display name (authoritative on the host)
 var _spawn_rng := RandomNumberGenerator.new()
 var _wave_pending := false
 var _level_run := 0  # bumps every time a level starts/ends, cancels stale wave timers
+var xp_mode := XpMode.WEIGHTED  # host setting, synced to everyone
+var ui_open := false            # a full-screen panel is open: players ignore gameplay input
 
 # UI (built in code to keep scenes small)
 var _menu: Control
@@ -39,6 +43,11 @@ var _hud: Control
 var _hud_label: Label
 var _hp_bar: ProgressBar
 var _back_btn: Button
+var _xp_bar: ProgressBar
+var _xp_label: Label
+var _toast: Label
+var _graph: Control
+var _xp_mode_btn: OptionButton
 
 
 func _ready() -> void:
@@ -47,6 +56,9 @@ func _ready() -> void:
 	Net.session_started.connect(_on_session_started)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	Progress.changed.connect(_update_xp_bar)
+	Progress.leveled_up.connect(_on_leveled_up)
+	_update_xp_bar()
 	_parse_command_line()
 
 
@@ -80,6 +92,7 @@ func _on_peer_connected(id: int) -> void:
 		_enter_practice.rpc_id(id, level_seed, wave)
 	else:
 		_enter_lobby.rpc_id(id)
+	_set_xp_mode.rpc_id(id, xp_mode)
 	_spawn_player(id)
 
 
@@ -116,9 +129,12 @@ func _enter_lobby() -> void:
 	_level_run += 1
 	arena.build_tavern()
 	_menu.visible = false
-	_hud.visible = false
+	_hud.visible = true
+	_hud_label.visible = false
+	_back_btn.visible = false
 	_levels.visible = false
 	_lobby.visible = true
+	_xp_mode_btn.disabled = not multiplayer.is_server()
 	_lobby_info.text = ("Hosting on port %d. Friends join with your IP." % Net.PORT) if multiplayer.is_server() else "Connected to the host."
 	_refresh_lobby_list()
 
@@ -164,6 +180,7 @@ func _respawn_party() -> void:
 
 
 func _leave() -> void:
+	Progress.reset()
 	multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	get_tree().reload_current_scene()
 
@@ -197,6 +214,7 @@ func _enter_practice(seed_value: int, wave_number: int) -> void:
 	_levels.visible = false
 	_prompt.visible = false
 	_hud.visible = true
+	_hud_label.visible = true
 	_back_btn.visible = multiplayer.is_server()
 
 
@@ -260,6 +278,9 @@ func request_melee(origin: Vector3, facing: Vector3, damage: int) -> void:
 		return
 	var fwd := Vector3(facing.x, 0.0, facing.z).normalized()
 	var left := Vector3(fwd.z, 0.0, -fwd.x)  # character's local +X
+	var attacker := multiplayer.get_remote_sender_id()
+	if attacker == 0:
+		attacker = 1
 	var start := PLAYER_SCRIPT.swing_start()
 	for e in enemies.get_children():
 		if e.is_dying():
@@ -276,14 +297,75 @@ func request_melee(origin: Vector3, facing: Vector3, damage: int) -> void:
 			t = PLAYER_SCRIPT.swing_time_for(rad_to_deg(atan2(to.dot(left), to.dot(fwd))))
 			if t < 0.0:
 				continue
-		_delayed_hit(e, damage, t - start)
+		_delayed_hit(e, damage, t - start, attacker)
 
 
-func _delayed_hit(e: Node, damage: int, delay: float) -> void:
+func _delayed_hit(e: Node, damage: int, delay: float, attacker: int) -> void:
 	if delay > 0.0:
 		await get_tree().create_timer(delay).timeout
 	if is_instance_valid(e) and e.is_inside_tree() and not e.is_dying():
-		e.apply_damage(damage)
+		e.apply_damage(damage, attacker)
+
+
+# ---------------------------------------------------------------- XP
+
+## Host: an enemy died. Weighted: each attacker gets xp x their share of the damage (min 1).
+## Shared: every party member gets the full xp.
+func award_xp(xp: int, damage_by: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var gains := {}
+	if xp_mode == XpMode.SHARED:
+		for p in players.get_children():
+			gains[p.name.to_int()] = xp
+	else:
+		var total := 0
+		for id in damage_by:
+			total += damage_by[id]
+		if total <= 0:
+			return
+		for id in damage_by:
+			if damage_by[id] > 0:
+				gains[id] = maxi(1, int(round(xp * float(damage_by[id]) / total)))
+	for id in gains:
+		var p := players.get_node_or_null(str(id))
+		if p:
+			p.gain_xp.rpc_id(id, gains[id])
+
+
+## Host -> everyone: XP split mode.
+@rpc("authority", "call_local", "reliable")
+func _set_xp_mode(mode: int) -> void:
+	xp_mode = mode
+	if _xp_mode_btn:
+		_xp_mode_btn.select(mode)
+
+
+func _update_xp_bar() -> void:
+	if _xp_bar == null:
+		return
+	var need := Progress.xp_to_next(Progress.level)
+	_xp_bar.max_value = need
+	_xp_bar.value = Progress.xp
+	var pts := Progress.graph_points_left()
+	_xp_label.text = "Lv %d   XP %d / %d%s" % [Progress.level, Progress.xp, need,
+		("   ·   %d unspent points  [Tab]" % pts) if pts > 0 else ""]
+
+
+func _on_leveled_up(new_level: int) -> void:
+	_toast.text = "Level %d!  +1 graph point  [Tab]" % new_level
+	_toast.modulate.a = 1.0
+	_toast.visible = true
+	var tw := _toast.create_tween()
+	tw.tween_interval(2.5)
+	tw.tween_property(_toast, "modulate:a", 0.0, 0.6)
+
+
+func _toggle_graph(open: bool) -> void:
+	_graph.visible = open
+	if open:
+		_levels.visible = false
+	ui_open = open
 
 
 func _process(_delta: float) -> void:
@@ -292,7 +374,9 @@ func _process(_delta: float) -> void:
 	var me := players.get_node_or_null(str(multiplayer.get_unique_id()))
 	if me:
 		cam.target = me
+		_hp_bar.max_value = me.max_hp
 		_hp_bar.value = me.hp
+	ui_open = _graph.visible
 	if state == State.LOBBY:
 		_update_war_table_prompt(me)
 		return
@@ -311,8 +395,14 @@ func _update_war_table_prompt(me: Node3D) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("stat_graph") and state != State.MENU:
+		_toggle_graph(not _graph.visible)
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_cancel"):
-		if _levels.visible:
+		if _graph.visible:
+			_toggle_graph(false)
+		elif _levels.visible:
 			_levels.visible = false
 		elif state == State.PRACTICE and multiplayer.is_server():
 			_back_to_lobby()
@@ -357,6 +447,20 @@ func _build_ui() -> void:
 	lb.add_child(_lobby_info)
 	_lobby_list = VBoxContainer.new()
 	lb.add_child(_lobby_list)
+	var xr := HBoxContainer.new()
+	var xl := Label.new()
+	xl.text = "XP split (host):"
+	xr.add_child(xl)
+	_xp_mode_btn = OptionButton.new()
+	_xp_mode_btn.add_item("Damage-weighted", XpMode.WEIGHTED)
+	_xp_mode_btn.add_item("Shared (full to all)", XpMode.SHARED)
+	_xp_mode_btn.item_selected.connect(func(i: int) -> void:
+		if multiplayer.is_server():
+			_set_xp_mode.rpc(i)
+		else:
+			_xp_mode_btn.select(xp_mode))
+	xr.add_child(_xp_mode_btn)
+	lb.add_child(xr)
 	var hint := Label.new()
 	hint.text = "Walk to the War Table to pick a level."
 	hint.modulate = Color(1, 0.85, 0.45)
@@ -390,20 +494,37 @@ func _build_ui() -> void:
 	_prompt.offset_bottom = -50
 	layer.add_child(_prompt)
 
-	# In-level HUD
+	# HUD (HP + XP bottom-left in tavern and levels; level info only in levels)
 	_hud = VBoxContainer.new()
-	_hud.position = Vector2(20, 16)
+	_hud.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	_hud.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hud.offset_left = 20
+	_hud.offset_bottom = -16
 	_hud.visible = false
 	layer.add_child(_hud)
 	_hp_bar = ProgressBar.new()
 	_hp_bar.custom_minimum_size = Vector2(320, 22)
 	_hp_bar.max_value = 100
 	_hp_bar.show_percentage = false
+	_hp_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var hs := StyleBoxFlat.new()
+	hs.bg_color = Color(0.75, 0.2, 0.18)
+	_hp_bar.add_theme_stylebox_override("fill", hs)
 	_hud.add_child(_hp_bar)
+	_xp_bar = ProgressBar.new()
+	_xp_bar.custom_minimum_size = Vector2(320, 10)
+	_xp_bar.show_percentage = false
+	_xp_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var xs := StyleBoxFlat.new()
+	xs.bg_color = Color(0.85, 0.65, 0.27)
+	_xp_bar.add_theme_stylebox_override("fill", xs)
+	_hud.add_child(_xp_bar)
+	_xp_label = Label.new()
+	_hud.add_child(_xp_label)
 	_hud_label = Label.new()
 	_hud.add_child(_hud_label)
 	var help := Label.new()
-	help.text = "WASD move  ·  Left click / J attack  ·  Space / Shift dodge"
+	help.text = "WASD move  ·  Left click / J attack  ·  Right click / K block  ·  Space / Shift dodge  ·  Tab stat graph"
 	help.modulate = Color(1, 1, 1, 0.7)
 	_hud.add_child(help)
 	_back_btn = Button.new()
@@ -411,6 +532,24 @@ func _build_ui() -> void:
 	_back_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_back_btn.pressed.connect(_back_to_lobby)
 	_hud.add_child(_back_btn)
+
+	# Level-up toast (top centre)
+	_toast = Label.new()
+	_toast.visible = false
+	_toast.add_theme_font_size_override("font_size", 28)
+	_toast.add_theme_color_override("font_color", Color(1, 0.85, 0.45))
+	_toast.add_theme_color_override("font_outline_color", Color.BLACK)
+	_toast.add_theme_constant_override("outline_size", 8)
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast.offset_top = 60
+	layer.add_child(_toast)
+
+	# Stat graph screen (Tab)
+	_graph = STAT_GRAPH_UI.new()
+	_graph.visible = false
+	_graph.visibility_changed.connect(func() -> void: ui_open = _graph.visible)
+	layer.add_child(_graph)
 
 
 func _panel(layer: CanvasLayer) -> PanelContainer:
