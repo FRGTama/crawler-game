@@ -52,7 +52,7 @@ assets/kaykit/         CC0 models (characters, skeletons, dungeon) + licenses
 ## Tuning combat
 
 All numbers are constants at the top of the scripts:
-- `scripts/player.gd`: speed, dodge (`DODGE_SPEED` × `DODGE_TIME` = distance), attack cooldown/damage, `MELEE_RANGE` / `MELEE_MIN_DOT` / `MELEE_INNER` (sword hitbox, also drawn as the blue arc), `HIT_STUN`.
+- `scripts/player.gd`: speed, dodge (`DODGE_SPEED` × `DODGE_TIME` = distance), attack cooldown/damage, `HIT_STUN`, and the sword sweep: `ATTACK_ANIM`, `SWING_CURVE` (blade angle over time, sampled from the animation; drives both the blue trail and the hit timing), `MELEE_RANGE`, `MELEE_INNER`.
 - `scripts/enemy.gd`: per-type hp/speed/damage in `KINDS`, `ATTACK_REACH` / `ATTACK_MIN_DOT` / `ATTACK_INNER` (red zone), `ATTACK_HIT_DELAY` (wind-up), `HIT_STUN`.
 - `scripts/health_bar.gd`: `SHOW_TIME` (2 s) and `FADE_TIME`.
 

@@ -14,6 +14,7 @@ const DUNGEON := "res://assets/kaykit/dungeon/%s.glb"
 var mode := Mode.NONE
 var war_table_pos := Vector3.ZERO
 var pillar_cells: Array[Vector2i] = []
+var _blockers: Array[Rect2] = []  # top-down footprints of solid/cluttered things (x, z); spawns avoid them
 var _rng := RandomNumberGenerator.new()
 var _cache := {}
 
@@ -32,6 +33,7 @@ func clear() -> void:
 	for c in get_children():
 		c.queue_free()
 	pillar_cells.clear()
+	_blockers.clear()
 	mode = Mode.NONE
 
 
@@ -40,21 +42,53 @@ func cell_pos(cell: Vector2i) -> Vector3:
 	return Vector3(-HALF + TILE * (cell.x + 0.5), 0.0, -HALF + TILE * (cell.y + 0.5))
 
 
-## Free cells in the north half, used for enemy spawns.
+## Clear spots in the north half of the arena (2 m grid), used for enemy spawns.
 func enemy_spawn_points() -> Array[Vector3]:
 	var pts: Array[Vector3] = []
-	for x in N:
-		for z in range(0, 4):
-			var c := Vector2i(x, z)
-			if c not in pillar_cells:
-				pts.append(cell_pos(c))
+	var x := -HALF + 2.0
+	while x <= HALF - 2.0:
+		var z := -HALF + 2.0
+		while z <= 0.0:
+			var p := Vector3(x, 0, z)
+			if is_free(p, 0.9):
+				pts.append(p)
+			z += 2.0
+		x += 2.0
 	return pts
 
 
 func player_spawn_point(index: int) -> Vector3:
+	var base := Vector3(-4.0 + 2.0 * (index % 5), 0.0, HALF - 4.0)
 	if mode == Mode.TAVERN:
-		return Vector3(-1.0 + 1.8 * (index % 5), 0.0, 1.5)
-	return Vector3(-4.0 + 2.0 * (index % 5), 0.0, HALF - 4.0)
+		base = Vector3(-1.0 + 1.8 * (index % 5), 0.0, 1.5)
+	return free_point_near(base, index, 0.7)
+
+
+## True if a body of `radius` at p overlaps no wall, pillar, prop or rubble tile.
+func is_free(p: Vector3, radius := 0.8) -> bool:
+	var q := Vector2(p.x, p.z)
+	for r in _blockers:
+		if r.grow(radius).has_point(q):
+			return false
+	return true
+
+
+## p if it is clear, otherwise the nearest clear spot found on growing rings around it (deterministic).
+func free_point_near(p: Vector3, salt: int, radius := 0.8) -> Vector3:
+	if is_free(p, radius):
+		return p
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(Vector2i(roundi(p.x * 10), roundi(p.z * 10))) ^ salt
+	for i in 60:
+		var a := rng.randf() * TAU
+		var q := p + Vector3(cos(a), 0.0, sin(a)) * (0.8 + i * 0.12)
+		if is_free(q, radius):
+			return q
+	return p
+
+
+func _block(center: Vector3, size_x: float, size_z: float) -> void:
+	_blockers.append(Rect2(center.x - size_x / 2.0, center.z - size_z / 2.0, size_x, size_z))
 
 
 func _piece(piece: String, pos: Vector3, rot_y_deg := 0.0) -> Node3D:
@@ -79,6 +113,8 @@ func _box(size: Vector3, pos: Vector3) -> void:
 	body.add_child(shape)
 	body.position = pos
 	add_child(body)
+	if pos.y >= 0.0:  # everything but the floor slab
+		_block(pos, size.x, size.z)
 
 
 func _build_floor() -> void:
@@ -88,6 +124,8 @@ func _build_floor() -> void:
 		for z in N:
 			var v: String = variants[_rng.randi() % variants.size()]
 			_piece(v, cell_pos(Vector2i(x, z)), 90.0 * (_rng.randi() % 4))
+			if v == "floor_tile_large_rocks":  # rubble is decoration only, but nothing should spawn in it
+				_block(cell_pos(Vector2i(x, z)), TILE * 0.8, TILE * 0.8)
 	_box(Vector3(TILE * N, 1.0, TILE * N), Vector3(0, -0.5, 0))
 
 

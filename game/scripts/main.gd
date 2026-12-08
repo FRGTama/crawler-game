@@ -232,7 +232,8 @@ func _next_wave() -> void:
 			price = 2
 		var e: Node3D = ENEMY_SCENE.instantiate()
 		e.kind = kind
-		e.position = points[i] + Vector3(_spawn_rng.randf_range(-1, 1), 0, _spawn_rng.randf_range(-1, 1))
+		var jitter := Vector3(_spawn_rng.randf_range(-0.6, 0.6), 0, _spawn_rng.randf_range(-0.6, 0.6))
+		e.position = arena.free_point_near(points[i] + jitter, i, 0.9)
 		enemies.add_child(e, true)
 		budget -= price
 		i += 1
@@ -251,19 +252,38 @@ func _physics_process(_delta: float) -> void:
 			_next_wave()
 
 
-## A player's swing, resolved on the host.
+## A player's sweep, resolved on the host. Called when the sweep starts; each enemy in reach is hit
+## at the moment the sword passes its angle (see SWING_CURVE in player.gd).
 @rpc("any_peer", "call_local", "reliable")
 func request_melee(origin: Vector3, facing: Vector3, damage: int) -> void:
 	if not multiplayer.is_server() or state != State.PRACTICE:
 		return
+	var fwd := Vector3(facing.x, 0.0, facing.z).normalized()
+	var left := Vector3(fwd.z, 0.0, -fwd.x)  # character's local +X
+	var start := PLAYER_SCRIPT.swing_start()
 	for e in enemies.get_children():
 		if e.is_dying():
 			continue
 		var to: Vector3 = e.global_position - origin
 		to.y = 0.0
 		var dist := to.length()
-		if dist <= PLAYER_SCRIPT.MELEE_RANGE and (dist < PLAYER_SCRIPT.MELEE_INNER or facing.dot(to / dist) >= PLAYER_SCRIPT.MELEE_MIN_DOT):
-			e.apply_damage(damage)
+		if dist > PLAYER_SCRIPT.MELEE_RANGE:
+			continue
+		var t: float
+		if dist < PLAYER_SCRIPT.MELEE_INNER:
+			t = (start + PLAYER_SCRIPT.swing_end()) / 2.0
+		else:
+			t = PLAYER_SCRIPT.swing_time_for(rad_to_deg(atan2(to.dot(left), to.dot(fwd))))
+			if t < 0.0:
+				continue
+		_delayed_hit(e, damage, t - start)
+
+
+func _delayed_hit(e: Node, damage: int, delay: float) -> void:
+	if delay > 0.0:
+		await get_tree().create_timer(delay).timeout
+	if is_instance_valid(e) and e.is_inside_tree() and not e.is_dying():
+		e.apply_damage(damage)
 
 
 func _process(_delta: float) -> void:

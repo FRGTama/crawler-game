@@ -10,17 +10,19 @@ const DODGE_SPEED := 12.0     # dodge distance = speed x time = 2.4 m (was 4.8 m
 const DODGE_TIME := 0.2
 const DODGE_COOLDOWN := 0.8
 const ATTACK_COOLDOWN := 0.55
-const ATTACK_HIT_DELAY := 0.2
 const ATTACK_DAMAGE := 25
 const HIT_STUN := 0.3
 const MAX_HP := 100
 const RESPAWN_TIME := 3.0
 
-## Sword hitbox, used by the host's hit check (main.gd) and by the swing arc drawn on the ground.
+## Sword sweep, shared by the host's hit check (main.gd) and the trail drawn on the ground.
+## SWING_CURVE is the sword tip's angle (degrees, 0 = straight ahead, + = character's left) over time
+## in ATTACK_ANIM, sampled from the KayKit animation: wind-up until 0.20 s, sweep left->right until 0.40 s.
+## An enemy is hit at the moment the sweep passes its angle, if it is within MELEE_RANGE.
+const ATTACK_ANIM := &"1H_Melee_Attack_Slice_Horizontal"
+const SWING_CURVE := [[0.20, 63.0], [0.25, 11.0], [0.30, -42.0], [0.35, -68.0], [0.40, -79.0]]
 const MELEE_RANGE := 2.6
-const MELEE_MIN_DOT := 0.35   # half-angle = acos(0.35) ~ 70 degrees
-const MELEE_INNER := 0.8      # enemies this close are hit regardless of angle
-const ATTACK_ANIM := &"1H_Melee_Attack_Chop"
+const MELEE_INNER := 0.8      # enemies this close are hit at mid-swing regardless of angle
 
 const MODELS := ["Knight", "Barbarian", "Mage", "Rogue", "Rogue_Hooded"]
 ## Extra weapons baked into the KayKit models; each model keeps one loadout visible.
@@ -50,8 +52,9 @@ var display_name: String = "":
 var spawn_point := Vector3.ZERO
 var _anim: AnimationPlayer
 var _played: StringName = &""
-var _arc: MeshInstance3D
-var _arc_tween: Tween
+var _arc: MeshInstance3D       # sweep trail (ImmediateMesh rebuilt each frame during a swing)
+var _arc_mat: StandardMaterial3D
+var _swing_t := -1.0            # time since the current swing started; < 0 = no swing
 var _dodge_t := 0.0
 var _dodge_cd := 0.0
 var _attack_cd := 0.0
@@ -67,7 +70,13 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	add_to_group("players")
 	_build_model()
-	_arc = FX.make_zone(self, MELEE_RANGE, MELEE_MIN_DOT, MELEE_INNER, Color(0.55, 0.85, 1.0, 0.0))
+	_arc_mat = FX.zone_material(Color(0.55, 0.85, 1.0, 0.0))
+	_arc = MeshInstance3D.new()
+	_arc.mesh = ImmediateMesh.new()
+	_arc.material_override = _arc_mat
+	_arc.position.y = 0.08
+	_arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_arc)
 	$NameTag.text = display_name
 	if is_multiplayer_authority():
 		# The owner places itself: spawn-time position from the host is not applied to owner-synced nodes.
@@ -164,7 +173,7 @@ func _attack() -> void:
 	anim_name = ATTACK_ANIM
 	attack_seq += 1
 	_show_swing()
-	await get_tree().create_timer(ATTACK_HIT_DELAY).timeout
+	await get_tree().create_timer(swing_start()).timeout
 	if not _dead and is_inside_tree():
 		get_tree().current_scene.request_melee.rpc_id(1, global_position, facing(), ATTACK_DAMAGE)
 
@@ -178,22 +187,86 @@ func _on_damaged() -> void:
 		_played = &"Hit_A"
 
 
-## Restarts the swing animation and draws the hitbox arc (faint at wind-up, brighter on impact).
+## Restarts the swing animation and starts the sweep trail.
 func _show_swing() -> void:
 	if _anim and _anim.has_animation(ATTACK_ANIM):
 		_anim.play(ATTACK_ANIM, 0.08)
 		_anim.seek(0.0, true)
 		_played = ATTACK_ANIM
-	var mat: StandardMaterial3D = _arc.material_override
-	if _arc_tween and _arc_tween.is_valid():
-		_arc_tween.kill()
-	_arc.visible = true
-	mat.albedo_color.a = 0.15
-	_arc_tween = create_tween()
-	_arc_tween.tween_property(mat, "albedo_color:a", 0.22, ATTACK_HIT_DELAY)  # wind-up
-	_arc_tween.tween_property(mat, "albedo_color:a", 0.45, 0.04)              # hit frame
-	_arc_tween.tween_property(mat, "albedo_color:a", 0.0, 0.22)               # fade
-	_arc_tween.tween_callback(func() -> void: _arc.visible = false)
+	_swing_t = 0.0
+
+
+static func swing_start() -> float:
+	return SWING_CURVE[0][0]
+
+
+static func swing_end() -> float:
+	return SWING_CURVE[-1][0]
+
+
+## Sword angle (degrees) at time t into the attack animation.
+static func swing_angle_at(t: float) -> float:
+	if t <= SWING_CURVE[0][0]:
+		return SWING_CURVE[0][1]
+	for i in range(1, SWING_CURVE.size()):
+		var a: Array = SWING_CURVE[i - 1]
+		var b: Array = SWING_CURVE[i]
+		if t <= b[0]:
+			return lerpf(a[1], b[1], (t - a[0]) / (b[0] - a[0]))
+	return SWING_CURVE[-1][1]
+
+
+## Time into the attack animation when the sweep reaches `angle`, or -1 if the sweep never covers it.
+static func swing_time_for(angle: float) -> float:
+	for i in range(1, SWING_CURVE.size()):
+		var a: Array = SWING_CURVE[i - 1]
+		var b: Array = SWING_CURVE[i]
+		if angle <= a[1] and angle >= b[1]:
+			return lerpf(a[0], b[0], (a[1] - angle) / (a[1] - b[1]))
+	return -1.0
+
+
+func _process(delta: float) -> void:
+	if _swing_t < 0.0:
+		return
+	_swing_t += delta
+	var fade_end := swing_end() + 0.2
+	if _swing_t > fade_end:
+		_swing_t = -1.0
+		(_arc.mesh as ImmediateMesh).clear_surfaces()
+		return
+	var from := SWING_CURVE[0][1] as float
+	var to := swing_angle_at(_swing_t)
+	if _swing_t < swing_start():
+		# Wind-up: a very faint preview of the whole sweep.
+		to = SWING_CURVE[-1][1]
+		_arc_mat.albedo_color.a = 0.06
+	elif _swing_t <= swing_end():
+		_arc_mat.albedo_color.a = 0.42
+	else:
+		_arc_mat.albedo_color.a = 0.42 * (fade_end - _swing_t) / 0.2
+	_draw_sweep(from, to)
+
+
+## Fan from angle `from` to `to` (degrees), radius MELEE_RANGE, plus the inner disc.
+func _draw_sweep(from: float, to: float) -> void:
+	var im := _arc.mesh as ImmediateMesh
+	im.clear_surfaces()
+	var steps := maxi(2, int(absf(from - to) / 5.0))
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in steps:
+		var a0 := deg_to_rad(lerpf(from, to, float(i) / steps))
+		var a1 := deg_to_rad(lerpf(from, to, float(i + 1) / steps))
+		im.surface_add_vertex(Vector3.ZERO)
+		im.surface_add_vertex(Vector3(sin(a0), 0, cos(a0)) * MELEE_RANGE)
+		im.surface_add_vertex(Vector3(sin(a1), 0, cos(a1)) * MELEE_RANGE)
+	for i in 16:
+		var b0 := TAU * i / 16.0
+		var b1 := TAU * (i + 1) / 16.0
+		im.surface_add_vertex(Vector3.ZERO)
+		im.surface_add_vertex(Vector3(sin(b0), 0, cos(b0)) * MELEE_INNER)
+		im.surface_add_vertex(Vector3(sin(b1), 0, cos(b1)) * MELEE_INNER)
+	im.surface_end()
 
 
 func _mouse_ground_point() -> Variant:

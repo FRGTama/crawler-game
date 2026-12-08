@@ -42,10 +42,11 @@ In `game/` (details in `game/README.md`):
 - **Combat feedback pass 1** (added 2026-12-09):
   - Enemy health bar appears on damage, fades 2 s after the last hit.
   - Every entity flashes white when damaged; hit stagger kept (Hit_A, 0.35 s enemies / 0.3 s players), replayed on back-to-back hits.
-  - Player swing shows its real hitbox as a faint blue arc on the ground (range 2.6 m, ±70°, plus 0.8 m all-round); brightens on the hit frame.
+  - Player attack is a horizontal slice (`1H_Melee_Attack_Slice_Horizontal`). Its hitbox is a **sweep** that follows the sword: the blade's angle over time was sampled from the animation (wind-up to 0.20 s, sweep from +63° to −79° by 0.40 s). The blue trail on the ground grows with the blade, and the host hits each enemy within 2.6 m at the moment the blade passes its angle (enemies within 0.8 m are hit mid-swing).
   - Enemy attacks show their real hitbox as a red zone during the 0.35 s wind-up (range 2.3 m, ±73°, plus 0.6 m all-round). Enemy hits now use that zone and can hit every player inside it.
   - Dodge shortened from 4.8 m to 2.4 m (12 m/s for 0.2 s).
   - Fixed: one-shot animations (death, attack) replaying 2–3 times.
+  - Fixed: players and enemies spawning inside walls, pillars, props or rubble. Every collision box (and rubble floor tile) is recorded as a blocked footprint; spawn points are only taken from clear spots, with a nearest-clear-spot fallback.
 - **Tavern lobby + level select** (added 2026-12-09): host/join → everyone spawns in a 3D tavern ("The Last Hearth", built from KayKit furniture) → host walks to the **War Table**, presses E → **Practice room** (test arena, endless waves; Esc returns everyone to the tavern) or Campaign (disabled placeholder). Late joiners enter whatever is running.
 - Verified headless on 4.7.2 (import, host + client session, hits, damage, waves). Not yet verified: rendering, feel, animations in the editor.
 
