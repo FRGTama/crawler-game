@@ -15,7 +15,7 @@ const HIT_STUN := 0.3
 const MAX_HP := 100
 const RESPAWN_TIME := 3.0
 
-## Sword sweep, shared by the host's hit check (main.gd) and the trail drawn on the ground.
+## Sword sweep timing, used by the host's hit check (main.gd).
 ## SWING_CURVE is the sword tip's angle (degrees, 0 = straight ahead, + = character's left) over time
 ## in ATTACK_ANIM, sampled from the KayKit animation: wind-up until 0.20 s, sweep left->right until 0.40 s.
 ## An enemy is hit at the moment the sweep passes its angle, if it is within MELEE_RANGE.
@@ -29,6 +29,11 @@ const MODELS := ["Knight", "Barbarian", "Mage", "Rogue", "Rogue_Hooded"]
 const HIDDEN_PARTS := ["1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "2H_Sword",
 	"1H_Axe_Offhand", "2H_Axe", "Mug", "Spellbook_open", "2H_Staff", "1H_Crossbow", "2H_Crossbow", "Throwable"]
 const LOOPING := [&"Idle", &"Running_A"]
+const WEAPONS := ["1H_Sword", "1H_Axe", "1H_Wand", "Knife"]  # the weapon each model keeps visible
+
+## Slash trail: a white ribbon left behind by the blade during the sweep only (nothing in the wind-up).
+const TRAIL_LIFE := 0.16       # seconds a trail segment stays visible
+const TRAIL_BASE := 0.35       # where the ribbon starts along the weapon (0 = grip end, 1 = tip)
 
 # Replicated (see Sync node in player.tscn).
 var hp: int = MAX_HP:
@@ -52,8 +57,9 @@ var display_name: String = "":
 var spawn_point := Vector3.ZERO
 var _anim: AnimationPlayer
 var _played: StringName = &""
-var _arc: MeshInstance3D       # sweep trail (ImmediateMesh rebuilt each frame during a swing)
-var _arc_mat: StandardMaterial3D
+var _weapon: MeshInstance3D     # the visible weapon mesh (sword, axe, wand or knife)
+var _trail: MeshInstance3D      # white slash trail, world-space ribbon behind the blade
+var _trail_pts: Array = []      # [base: Vector3, tip: Vector3, age: float], newest last
 var _swing_t := -1.0            # time since the current swing started; < 0 = no swing
 var _dodge_t := 0.0
 var _dodge_cd := 0.0
@@ -70,13 +76,12 @@ func _enter_tree() -> void:
 func _ready() -> void:
 	add_to_group("players")
 	_build_model()
-	_arc_mat = FX.zone_material(Color(0.55, 0.85, 1.0, 0.0))
-	_arc = MeshInstance3D.new()
-	_arc.mesh = ImmediateMesh.new()
-	_arc.material_override = _arc_mat
-	_arc.position.y = 0.08
-	_arc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_arc)
+	_trail = MeshInstance3D.new()
+	_trail.top_level = true  # vertices are written in world space
+	_trail.mesh = ImmediateMesh.new()
+	_trail.material_override = _trail_material()
+	_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_trail)
 	$NameTag.text = display_name
 	if is_multiplayer_authority():
 		# The owner places itself: spawn-time position from the host is not applied to owner-synced nodes.
@@ -99,6 +104,11 @@ func _build_model() -> void:
 		var node := model.find_child(part, true, false)
 		if node is Node3D:
 			node.visible = false
+	for weapon_name in WEAPONS:
+		var w := model.find_child(weapon_name, true, false)
+		if w is MeshInstance3D and w.visible:
+			_weapon = w
+			break
 	_anim = model.find_child("AnimationPlayer", true, false)
 	if _anim:
 		for loop_name: StringName in LOOPING:
@@ -187,7 +197,7 @@ func _on_damaged() -> void:
 		_played = &"Hit_A"
 
 
-## Restarts the swing animation and starts the sweep trail.
+## Restarts the swing animation; the slash trail follows the blade once the sweep begins.
 func _show_swing() -> void:
 	if _anim and _anim.has_animation(ATTACK_ANIM):
 		_anim.play(ATTACK_ANIM, 0.08)
@@ -227,46 +237,52 @@ static func swing_time_for(angle: float) -> float:
 
 
 func _process(delta: float) -> void:
-	if _swing_t < 0.0:
-		return
-	_swing_t += delta
-	var fade_end := swing_end() + 0.2
-	if _swing_t > fade_end:
-		_swing_t = -1.0
-		(_arc.mesh as ImmediateMesh).clear_surfaces()
-		return
-	var from := SWING_CURVE[0][1] as float
-	var to := swing_angle_at(_swing_t)
-	if _swing_t < swing_start():
-		# Wind-up: nothing is drawn until the blade starts its sweep.
-		(_arc.mesh as ImmediateMesh).clear_surfaces()
-		return
-	elif _swing_t <= swing_end():
-		_arc_mat.albedo_color.a = 0.42
-	else:
-		_arc_mat.albedo_color.a = 0.42 * (fade_end - _swing_t) / 0.2
-	_draw_sweep(from, to)
+	if _swing_t >= 0.0:
+		_swing_t += delta
+		# Record the blade only while it is actually sweeping.
+		if _weapon and _swing_t >= swing_start() and _swing_t <= swing_end() + 0.03:
+			_trail_pts.append([_blade_point(TRAIL_BASE), _blade_point(1.0), 0.0])
+		if _swing_t > swing_end() + TRAIL_LIFE + 0.05:
+			_swing_t = -1.0
+	for p in _trail_pts:
+		p[2] += delta
+	while not _trail_pts.is_empty() and _trail_pts[0][2] > TRAIL_LIFE:
+		_trail_pts.pop_front()
+	_draw_trail()
 
 
-## Fan from angle `from` to `to` (degrees), radius MELEE_RANGE, plus the inner disc.
-func _draw_sweep(from: float, to: float) -> void:
-	var im := _arc.mesh as ImmediateMesh
+## A point along the weapon in world space (0 = grip end, 1 = tip), from the mesh's long axis.
+func _blade_point(along: float) -> Vector3:
+	var box := _weapon.get_aabb()
+	var local := box.position + Vector3(box.size.x * 0.5, box.size.y * along, box.size.z * 0.5)
+	return _weapon.global_transform * local
+
+
+## Ribbon between consecutive blade samples: bright and opaque at the blade, fading to nothing at the tail.
+func _draw_trail() -> void:
+	var im := _trail.mesh as ImmediateMesh
 	im.clear_surfaces()
-	var steps := maxi(2, int(absf(from - to) / 5.0))
-	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in steps:
-		var a0 := deg_to_rad(lerpf(from, to, float(i) / steps))
-		var a1 := deg_to_rad(lerpf(from, to, float(i + 1) / steps))
-		im.surface_add_vertex(Vector3.ZERO)
-		im.surface_add_vertex(Vector3(sin(a0), 0, cos(a0)) * MELEE_RANGE)
-		im.surface_add_vertex(Vector3(sin(a1), 0, cos(a1)) * MELEE_RANGE)
-	for i in 16:
-		var b0 := TAU * i / 16.0
-		var b1 := TAU * (i + 1) / 16.0
-		im.surface_add_vertex(Vector3.ZERO)
-		im.surface_add_vertex(Vector3(sin(b0), 0, cos(b0)) * MELEE_INNER)
-		im.surface_add_vertex(Vector3(sin(b1), 0, cos(b1)) * MELEE_INNER)
+	if _trail_pts.size() < 2:
+		return
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for p in _trail_pts:
+		var a := clampf(1.0 - p[2] / TRAIL_LIFE, 0.0, 1.0)
+		im.surface_set_color(Color(1, 1, 1, a * 0.25))
+		im.surface_add_vertex(p[0])
+		im.surface_set_color(Color(1, 1, 1, a * 0.9))
+		im.surface_add_vertex(p[1])
 	im.surface_end()
+
+
+func _trail_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.render_priority = 2
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(1, 1, 1, 1)
+	return m
 
 
 func _mouse_ground_point() -> Variant:
