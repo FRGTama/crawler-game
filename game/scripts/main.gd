@@ -9,6 +9,7 @@ const PLAYER_SCENE := preload("res://scenes/player.tscn")
 const ENEMY_SCENE := preload("res://scenes/enemy.tscn")
 const ENEMY_SCRIPT := preload("res://scripts/enemy.gd")
 const PLAYER_SCRIPT := preload("res://scripts/player.gd")
+const PROJECTILE_SCRIPT := preload("res://scripts/projectile.gd")
 const WAVE_DELAY := 3.0
 const WAR_TABLE_RANGE := 3.6
 const STAT_GRAPH_UI := preload("res://scripts/stat_graph_ui.gd")
@@ -29,11 +30,14 @@ var _wave_pending := false
 var _level_run := 0  # bumps every time a level starts/ends, cancels stale wave timers
 var xp_mode := XpMode.WEIGHTED  # host setting, synced to everyone
 var ui_open := false            # a full-screen panel is open: players ignore gameplay input
+var _projectiles: Node3D        # every peer: flying arrows / missiles (see projectile.gd)
+var _projectile_ids := 0        # host: next projectile id
 
 # UI (built in code to keep scenes small)
 var _menu: Control
 var _preview: SubViewportContainer
 var _char_label: Label
+var _char_desc: Label
 var _status: Label
 var _name_edit: LineEdit
 var _address_edit: LineEdit
@@ -45,6 +49,8 @@ var _prompt: Label           # interaction prompt (bottom centre)
 var _hud: Control
 var _hud_label: Label
 var _hp_bar: ProgressBar
+var _mana_bar: ProgressBar
+var _ability_label: Label
 var _back_btn: Button
 var _xp_bar: ProgressBar
 var _xp_label: Label
@@ -54,6 +60,9 @@ var _xp_mode_btn: OptionButton
 
 
 func _ready() -> void:
+	_projectiles = Node3D.new()
+	_projectiles.name = "Projectiles"
+	add_child(_projectiles)
 	_build_ui()
 	Net.status_changed.connect(func(text: String) -> void: _status.text = text)
 	Net.session_started.connect(_on_session_started)
@@ -130,6 +139,7 @@ func _sync_lobby(names: Dictionary) -> void:
 func _enter_lobby() -> void:
 	state = State.LOBBY
 	_level_run += 1
+	_clear_projectiles()
 	arena.build_tavern()
 	_menu.visible = false
 	_hud.visible = true
@@ -209,6 +219,7 @@ func _start_practice() -> void:
 func _enter_practice(seed_value: int, wave_number: int) -> void:
 	state = State.PRACTICE
 	_level_run += 1
+	_clear_projectiles()
 	level_seed = seed_value
 	wave = wave_number
 	arena.build(seed_value)
@@ -274,33 +285,128 @@ func _physics_process(_delta: float) -> void:
 
 
 ## A player's sweep, resolved on the host. Called when the sweep starts; each enemy in reach is hit
-## at the moment the sword passes its angle (see SWING_CURVE in player.gd).
+## at the moment the weapon passes its angle (see SWINGS in player.gd).
 @rpc("any_peer", "call_local", "reliable")
-func request_melee(origin: Vector3, facing: Vector3, damage: int) -> void:
+func request_melee(origin: Vector3, facing: Vector3, damage: int, swing: int = 0) -> void:
 	if not multiplayer.is_server() or state != State.PRACTICE:
 		return
+	swing = clampi(swing, 0, PLAYER_SCRIPT.SWINGS.size() - 1)
+	var spec: Dictionary = PLAYER_SCRIPT.SWINGS[swing]
 	var fwd := Vector3(facing.x, 0.0, facing.z).normalized()
 	var left := Vector3(fwd.z, 0.0, -fwd.x)  # character's local +X
-	var attacker := multiplayer.get_remote_sender_id()
-	if attacker == 0:
-		attacker = 1
-	var start := PLAYER_SCRIPT.swing_start()
+	var attacker := _sender()
+	var start: float = PLAYER_SCRIPT.swing_start(swing)
 	for e in enemies.get_children():
 		if e.is_dying():
 			continue
 		var to: Vector3 = e.global_position - origin
 		to.y = 0.0
 		var dist := to.length()
-		if dist > PLAYER_SCRIPT.MELEE_RANGE:
+		if dist > spec.range:
 			continue
 		var t: float
-		if dist < PLAYER_SCRIPT.MELEE_INNER:
-			t = (start + PLAYER_SCRIPT.swing_end()) / 2.0
+		if dist < spec.inner:
+			t = (start + PLAYER_SCRIPT.swing_end(swing)) / 2.0
 		else:
-			t = PLAYER_SCRIPT.swing_time_for(rad_to_deg(atan2(to.dot(left), to.dot(fwd))))
+			t = PLAYER_SCRIPT.swing_time_for(swing, rad_to_deg(atan2(to.dot(left), to.dot(fwd))))
 			if t < 0.0:
 				continue
 		_delayed_hit(e, damage, t - start, attacker)
+
+
+func _sender() -> int:
+	var id := multiplayer.get_remote_sender_id()
+	return 1 if id == 0 else id
+
+
+## Barbarian whirlwind tick: everything within `radius` of `center` takes `damage`.
+@rpc("any_peer", "call_local", "reliable")
+func request_area(center: Vector3, radius: float, damage: int) -> void:
+	if not multiplayer.is_server() or state != State.PRACTICE:
+		return
+	var attacker := _sender()
+	for e in enemies.get_children():
+		var d: Vector3 = e.global_position - center
+		d.y = 0.0
+		if not e.is_dying() and d.length() <= radius + 0.5:
+			e.apply_damage(damage, attacker)
+
+
+## Rogue dash from -> to over `duration` s: every enemy within `width` of the line is hit as the rogue passes it.
+@rpc("any_peer", "call_local", "reliable")
+func request_dash(from: Vector3, to: Vector3, width: float, damage: int, duration: float) -> void:
+	if not multiplayer.is_server() or state != State.PRACTICE:
+		return
+	var attacker := _sender()
+	var seg := Vector2(to.x - from.x, to.z - from.z)
+	var len2 := maxf(seg.length_squared(), 0.0001)
+	for e in enemies.get_children():
+		if e.is_dying():
+			continue
+		var rel := Vector2(e.global_position.x - from.x, e.global_position.z - from.z)
+		var f := rel.dot(seg) / len2
+		if f < -0.1 or f > 1.1:
+			continue
+		if (rel - seg * clampf(f, 0.0, 1.0)).length() <= width:
+			_delayed_hit(e, damage, clampf(f, 0.0, 1.0) * duration, attacker)
+
+
+## Knight parry: stun the enemy that was parried (by node name, the same on every peer).
+@rpc("any_peer", "call_local", "reliable")
+func request_stun(enemy_name: String, duration: float) -> void:
+	if not multiplayer.is_server() or state != State.PRACTICE:
+		return
+	var e := enemies.get_node_or_null(NodePath(enemy_name))
+	if e and not e.is_dying():
+		e.stun(minf(duration, PLAYER_SCRIPT.PARRY_STUN))
+
+
+## A player fires an arrow or missile: the host gives it an id and spawns it on every peer.
+@rpc("any_peer", "call_local", "reliable")
+func request_projectile(kind: int, origin: Vector3, dir: Vector3, damage: int) -> void:
+	if not multiplayer.is_server() or state != State.PRACTICE:
+		return
+	_projectile_ids += 1
+	_spawn_projectile.rpc(_projectile_ids, clampi(kind, 0, 2), origin, dir, damage, _sender())
+
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_projectile(id: int, kind: int, origin: Vector3, dir: Vector3, damage: int, shooter: int) -> void:
+	var p: Node3D = PROJECTILE_SCRIPT.new()
+	p.name = "P%d" % id
+	p.setup(id, kind, origin, dir, damage, shooter)
+	if multiplayer.is_server():
+		p.main = self
+	_projectiles.add_child(p)
+
+
+## Host: a projectile hit `target` (or a wall / its max range when target is null).
+func projectile_hit(p: Node3D, target: Node3D) -> void:
+	var at: Vector3 = p.global_position
+	if target:
+		at = Vector3(target.global_position.x, p.global_position.y, target.global_position.z)
+		var blast: float = PROJECTILE_SCRIPT.STATS[p.kind].blast
+		if blast > 0.0:
+			for e in enemies.get_children():
+				var d: Vector3 = e.global_position - target.global_position
+				d.y = 0.0
+				if not e.is_dying() and d.length() <= blast:
+					e.apply_damage(p.damage, p.shooter)
+		else:
+			target.apply_damage(p.damage, p.shooter)
+	_end_projectile.rpc(p.id, at)
+
+
+@rpc("authority", "call_local", "reliable")
+func _end_projectile(id: int, at: Vector3) -> void:
+	var p := _projectiles.get_node_or_null("P%d" % id)
+	if p:
+		p.finish(at)
+
+
+func _clear_projectiles() -> void:
+	for c in _projectiles.get_children():
+		c.queue_free()
 
 
 func _delayed_hit(e: Node, damage: int, delay: float, attacker: int) -> void:
@@ -379,6 +485,9 @@ func _process(_delta: float) -> void:
 		cam.target = me
 		_hp_bar.max_value = me.max_hp
 		_hp_bar.value = me.hp
+		_mana_bar.max_value = me.max_mana
+		_mana_bar.value = me.mana
+		_ability_label.text = me.ability_status()
 	ui_open = _graph.visible
 	if state == State.LOBBY:
 		_update_war_table_prompt(me)
@@ -436,6 +545,12 @@ func _build_ui() -> void:
 	_char_label.add_theme_font_size_override("font_size", 22)
 	char_row.add_child(_char_label)
 	_button(char_row, "  >  ", func() -> void: _pick_character(1))
+	_char_desc = Label.new()
+	_char_desc.custom_minimum_size = Vector2(420, 0)
+	_char_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_char_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_char_desc.modulate = Color(1, 1, 1, 0.8)
+	box.add_child(_char_desc)
 	_pick_character(0)
 	_name_edit = _line(box, "Your name", "Player")
 	_address_edit = _line(box, "Host address (to join)", "127.0.0.1")
@@ -528,6 +643,15 @@ func _build_ui() -> void:
 	hs.bg_color = Color(0.75, 0.2, 0.18)
 	_hp_bar.add_theme_stylebox_override("fill", hs)
 	_hud.add_child(_hp_bar)
+	_mana_bar = ProgressBar.new()
+	_mana_bar.custom_minimum_size = Vector2(320, 14)
+	_mana_bar.max_value = 100
+	_mana_bar.show_percentage = false
+	_mana_bar.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	var ms := StyleBoxFlat.new()
+	ms.bg_color = Color(0.22, 0.42, 0.9)
+	_mana_bar.add_theme_stylebox_override("fill", ms)
+	_hud.add_child(_mana_bar)
 	_xp_bar = ProgressBar.new()
 	_xp_bar.custom_minimum_size = Vector2(320, 10)
 	_xp_bar.show_percentage = false
@@ -538,10 +662,13 @@ func _build_ui() -> void:
 	_hud.add_child(_xp_bar)
 	_xp_label = Label.new()
 	_hud.add_child(_xp_label)
+	_ability_label = Label.new()
+	_ability_label.modulate = Color(0.7, 0.8, 1.0)
+	_hud.add_child(_ability_label)
 	_hud_label = Label.new()
 	_hud.add_child(_hud_label)
 	var help := Label.new()
-	help.text = "WASD move  ·  Left click / J attack  ·  Right click / K block  ·  Space / Shift dodge  ·  Tab stat graph"
+	help.text = "WASD move  ·  Left click / J attack (hold to repeat)  ·  Right click / K ability  ·  Space / Shift dodge  ·  Tab stat graph"
 	help.modulate = Color(1, 1, 1, 0.7)
 	_hud.add_child(help)
 	_back_btn = Button.new()
@@ -569,11 +696,12 @@ func _build_ui() -> void:
 	layer.add_child(_graph)
 
 
-## Main menu: cycle the character model (looks only).
+## Main menu: cycle the class (model, attack and right-click ability).
 func _pick_character(step: int) -> void:
-	var count: int = PLAYER_SCRIPT.MODELS.size()
+	var count: int = PLAYER_SCRIPT.CLASSES.size()
 	Net.local_character = posmod(Net.local_character + step, count)
-	_char_label.text = PLAYER_SCRIPT.MODEL_NAMES[Net.local_character]
+	_char_label.text = PLAYER_SCRIPT.CLASSES[Net.local_character].name
+	_char_desc.text = PLAYER_SCRIPT.CLASSES[Net.local_character].desc
 	_preview.show_character(Net.local_character)
 
 

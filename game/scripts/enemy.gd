@@ -20,6 +20,7 @@ const ATTACK_COOLDOWN := 1.4
 const ATTACK_HIT_DELAY := 0.35 # wind-up: time between telegraph and damage
 const HIT_STUN := 0.35
 const LOOPING := [&"Idle", &"Running_A", &"Walking_A"]
+const STUN_ANIM := &"Skeleton_Inactive_Standing_Pose"  # slumped while stunned by a Knight's parry
 
 # Replicated (see Sync node in enemy.tscn).
 var kind: int = 0:
@@ -41,6 +42,12 @@ var attack_seq: int = 0:  # replicated: restarts the swing and shows the impact 
 		attack_seq = value
 		if is_node_ready() and value > 0:
 			_show_telegraph()
+var stunned := false:  # replicated: parried by a Knight; white flash + circling stars on every peer
+	set(value):
+		var was := stunned
+		stunned = value
+		if is_node_ready() and value != was:
+			_on_stun_changed()
 
 var _anim: AnimationPlayer
 var _model: Node3D
@@ -51,6 +58,7 @@ var _zone_tween: Tween
 var _attack_cd := 0.0
 var _lock_t := 1.0  # time spent rising out of the ground
 var _dying := false
+var _stars: Node3D
 var damage_by := {}  # host only: peer id -> damage dealt, for damage-weighted XP
 
 
@@ -64,6 +72,7 @@ func _ready() -> void:
 	_health_bar.position = Vector3(0, 2.7, 0)
 	add_child(_health_bar)
 	_zone = FX.make_zone(self, ATTACK_REACH, ATTACK_MIN_DOT, ATTACK_INNER, Color(0.95, 0.15, 0.1, 0.0))
+	_stars = FX.make_stars(self, Vector3(0, 2.35, 0))
 	max_hp = KINDS[kind][1]
 	if multiplayer.is_server():
 		hp = max_hp
@@ -129,6 +138,8 @@ func _show_telegraph() -> void:
 func _think(delta: float) -> void:
 	_attack_cd -= delta
 	_lock_t -= delta
+	if stunned and _lock_t <= 0.0:
+		stunned = false
 	if _dying or _lock_t > 0.0:
 		velocity = Vector3.ZERO
 		return
@@ -156,7 +167,7 @@ func _attack() -> void:
 	anim_name = KINDS[kind][5]
 	attack_seq += 1  # replicated: shows the telegraph and swing on every peer
 	await get_tree().create_timer(ATTACK_HIT_DELAY).timeout
-	if _dying or not is_inside_tree():
+	if _dying or stunned or not is_inside_tree():
 		return
 	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 	for p in get_tree().get_nodes_in_group("players"):
@@ -166,7 +177,7 @@ func _attack() -> void:
 		d.y = 0.0
 		var dist := d.length()
 		if dist <= ATTACK_REACH and (dist < ATTACK_INNER or forward.dot(d / dist) >= ATTACK_MIN_DOT):
-			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]), global_position)
+			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]), global_position, String(name))
 
 
 func _nearest_player() -> Node3D:
@@ -192,12 +203,30 @@ func apply_damage(amount: int, attacker: int = 0) -> void:
 	hp = max(hp - amount, 0)
 	if hp == 0:
 		_dying = true
+		stunned = false
 		get_tree().current_scene.award_xp(XP_REWARD[kind], damage_by)
 		anim_name = &"Death_A"
 		$CollisionShape3D.set_deferred("disabled", true)
 		await get_tree().create_timer(1.6).timeout
 		if is_inside_tree():
 			queue_free()
-	else:
+	elif not stunned:
 		anim_name = &"Hit_A"
-		_lock_t = HIT_STUN
+		_lock_t = maxf(_lock_t, HIT_STUN)
+
+
+## Host only. A Knight parried this enemy: it can't move or attack for `duration` seconds.
+func stun(duration: float) -> void:
+	if _dying:
+		return
+	_lock_t = maxf(_lock_t, duration)
+	anim_name = STUN_ANIM
+	if stunned:
+		_on_stun_changed()  # parried again while stunned: flash again
+	stunned = true
+
+
+func _on_stun_changed() -> void:
+	_stars.visible = stunned
+	if stunned:
+		FX.flash($Visual, self, 0.45, 1.0)

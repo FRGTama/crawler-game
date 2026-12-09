@@ -17,7 +17,7 @@ const LABELS := {
 	spell = ["Spell damage", "%"],
 }
 ## Stats that already change gameplay. Everything else is shown but has no effect yet.
-const WIRED := ["hp", "dmg", "melee", "crit", "speed", "armor", "aspd"]
+const WIRED := ["hp", "mana", "dmg", "melee", "spell", "bow", "crit", "speed", "armor", "aspd"]
 
 const ORIGINS := [
 	{name = "Monk", ring = 9, st = {mana = 20, heal = 10, armor = -5}, desc = "+20 mana, +10% healing, -5 armor. Starts near Arcane."},

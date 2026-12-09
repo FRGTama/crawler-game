@@ -1,6 +1,6 @@
 extends Node
 ## Registers input actions in code so the project file stays readable.
-## Move: WASD / arrows. Attack: left mouse / J. Dodge: Space / Shift. Interact: E. Block: right mouse (hold) / K. Stat graph: Tab.
+## Move: WASD / arrows. Attack: left mouse / J. Dodge: Space / Shift. Interact: E. Ability: right mouse / K (Knight: hold to block, Mage: hold to charge). Stat graph: Tab.
 
 const KEYS := {
 	"move_up": [KEY_W, KEY_UP],
@@ -10,7 +10,7 @@ const KEYS := {
 	"attack": [KEY_J],
 	"dodge": [KEY_SPACE, KEY_SHIFT],
 	"interact": [KEY_E],
-	"block": [KEY_K],
+	"ability": [KEY_K],
 	"stat_graph": [KEY_TAB],
 }
 
@@ -28,4 +28,4 @@ func _ready() -> void:
 	InputMap.action_add_event("attack", click)
 	var right := InputEventMouseButton.new()
 	right.button_index = MOUSE_BUTTON_RIGHT
-	InputMap.action_add_event("block", right)
+	InputMap.action_add_event("ability", right)

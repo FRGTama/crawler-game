@@ -9,7 +9,7 @@ const PORT := 7777
 const MAX_CLIENTS := 4  # host + 4 friends = 5 players
 
 var local_name := "Player"
-var local_character := 0  # model index picked in the main menu (player.gd MODELS)
+var local_character := 0  # class index picked in the main menu (player.gd CLASSES)
 
 
 func _ready() -> void:

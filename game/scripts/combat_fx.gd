@@ -1,5 +1,5 @@
 extends RefCounted
-## Shared combat visuals: hitbox zones on the ground and the white hit flash.
+## Shared combat visuals: hitbox zones on the ground, the white hit flash, bursts and stun stars.
 ## Zones are built from the same numbers the hit checks use, so what you see is what hits.
 
 
@@ -49,7 +49,7 @@ static func make_zone(parent: Node3D, radius: float, min_dot: float, inner_radiu
 
 
 ## Briefly overlays every mesh under `root` with white.
-static func flash(root: Node, host: Node, duration := 0.14) -> void:
+static func flash(root: Node, host: Node, duration := 0.14, strength := 0.9) -> void:
 	var meshes: Array[MeshInstance3D] = []
 	_collect_meshes(root, meshes)
 	if meshes.is_empty():
@@ -57,7 +57,7 @@ static func flash(root: Node, host: Node, duration := 0.14) -> void:
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(1, 1, 1, 0.9)
+	mat.albedo_color = Color(1, 1, 1, strength)
 	for m in meshes:
 		m.material_overlay = mat
 	if host.has_meta("flash_tween"):
@@ -78,3 +78,55 @@ static func _collect_meshes(node: Node, out: Array[MeshInstance3D]) -> void:
 		out.append(node)
 	for c in node.get_children():
 		_collect_meshes(c, out)
+
+
+## Expanding, fading glow sphere at `local_pos` under `parent` (mage charge flash, fizzle, missile impact).
+static func burst(parent: Node3D, local_pos: Vector3, color: Color, size := 1.0, duration := 0.3) -> void:
+	var m := MeshInstance3D.new()
+	var s := SphereMesh.new()
+	s.radius = 0.5
+	s.height = 1.0
+	s.radial_segments = 16
+	s.rings = 8
+	m.mesh = s
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = color
+	m.material_override = mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.position = local_pos
+	m.scale = Vector3.ONE * size * 0.3
+	parent.add_child(m)
+	var tw := m.create_tween().set_parallel(true)
+	tw.tween_property(m, "scale", Vector3.ONE * size, duration).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.tween_property(mat, "albedo_color:a", 0.0, duration)
+	tw.chain().tween_callback(m.queue_free)
+
+
+## Three small yellow stars circling above an entity's head (stunned). Hidden until shown.
+static func make_stars(parent: Node3D, local_pos: Vector3) -> Node3D:
+	var ring := Node3D.new()
+	ring.position = local_pos
+	ring.visible = false
+	ring.set_script(_SPIN_SCRIPT)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.88, 0.3)
+	mat.no_depth_test = true
+	mat.render_priority = 3
+	for i in 3:
+		var star := MeshInstance3D.new()
+		var p := PrismMesh.new()
+		p.size = Vector3(0.22, 0.22, 0.06)
+		star.mesh = p
+		star.material_override = mat
+		star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var a := TAU * i / 3.0
+		star.position = Vector3(cos(a), 0.0, sin(a)) * 0.45
+		ring.add_child(star)
+	parent.add_child(ring)
+	return ring
+
+
+const _SPIN_SCRIPT := preload("res://scripts/spin.gd")

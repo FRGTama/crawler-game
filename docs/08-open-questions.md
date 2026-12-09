@@ -18,5 +18,5 @@
 | Combat | Controls and abilities | Prototype uses WASD + mouse-aim attack + dodge; abilities not designed |
 | Progression | Persist between sessions (save file)? XP curve, level cap | Session-only for now |
 | Keystones | Implement keystone effects; which non-wired stats to wire next | Display-only |
-| Block | Stamina/durability cost? Parry window (Duelist)? | Unlimited block for now |
+| Block | Knight-only now: 4 mana per blocked hit, 0.5 s parry window (decision #33). Should parry also cost mana? | Parry is free |
 | Camp hub | Between-run hub and NPCs in a roguelite context | Earlier design had camp NPCs; needs revisit |

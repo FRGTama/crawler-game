@@ -52,7 +52,8 @@ In `game/` (details in `game/README.md`):
 
 - **Progression + block** (added 2026-12-09): XP from kills (host computes, damage-weighted or shared, host toggle in tavern), levels, Tab stat graph screen (full graph, origins; stats only from nodes), stats applied to the local player; right-click block. Verified headless (XP both modes, block front/back) and rendered HUD + graph.
 
-- **Character select** (added 2026-12-09): main menu with 3D preview, cosmetic model choice synced to all peers (`character` on player).
+- **Character select** (added 2026-12-09): main menu with 3D preview, class choice synced to all peers (`character` on player).
+- **Classes + mana** (added 2026-12-09): `CLASSES` / `SWINGS` in `player.gd`. Melee swings use curves sampled from each animation (`tools/measure.gd`); the host resolves hits (`request_melee`, `request_area`, `request_dash`, `request_stun`). Arrows and missiles (`projectile.gd`) are spawned on every peer by the host; only the host's copy checks hits. Ability visuals replicate through `fx_state` (player) and `stunned` (enemy). Mana is owner-only. Verified headless (`tools/class_test.gd`, host + guest with `tools/guest_test.gd`) and rendered (`tools/shots.gd`).
 
 ## Prototype scope (smallest playable slice)
 

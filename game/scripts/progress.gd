@@ -8,7 +8,7 @@ signal changed
 signal leveled_up(new_level: int)
 
 const G := preload("res://scripts/stat_graph.gd")
-const BASE := {hp = 100, crit = 5}
+const BASE := {hp = 100, crit = 5, mana = 100}
 
 var level := 1
 var xp := 0
