@@ -5,13 +5,11 @@ Godot **4.7** (standard build, GDScript). Open `game/project.godot` in the Godot
 ## Play
 
 - **F5** (or the Play button) runs `scenes/main.tscn`.
-- Menu: pick your **class** with < > (3D preview and a one-line description; Knight, Barbarian, Mage, Rogue, Archer; duplicates allowed), then **Host game** (you play and others join you) or **Join game** with the host's IP. Port **7777** (UDP).
-- **Tavern lobby ("The Last Hearth"):** everyone spawns in a 3D tavern and can walk around; party list top-left.
-  - The host walks to the **War Table** and presses **E** to open level select:
-    - **Practice room**: the test arena with endless skeleton waves, for tuning mechanics.
-    - **Campaign**: a new run on the kingdom map (random seed). See below.
-  - Guests near the war table see "The host chooses the level".
-- In the practice room the host presses **Esc** (or "Back to lobby") to bring everyone back to the tavern. Friends who join mid-session drop straight into the current room.
+- **Main menu** (`main_menu.gd`): choose a mode on the left (**Campaign**, **Demon King's Spy**, **Practice room**), type your name, then **Create lobby** (you host, others join you) or **Join lobby** with the host's address. Port **7777** (UDP).
+- **Hero-select lobby** (`hero_select.gd`, stage built by `arena.gd` `build_hero_select`): a fixed 3D hall, no walking. The party stands on five pedestals (you in front, ready heroes glow and cheer). Left: party list with ready states and, for the host, the XP split. Right: your hero (role, line, right-click ability; spy mode adds the spy rules). Bottom: the five hero cards and **Lock in** (needs a pick; click again to step out and change hero). The header shows the address friends join with and a Copy button.
+  - When everyone has locked in the host runs a **3 s countdown** (anyone stepping out or joining cancels it), then everyone sees the **loading screen** for 3.5 s: in spy mode it is the secret role card (one random player is the spy when there are 2+ players; only you see your role), otherwise a mode card. Then the run starts: Campaign and Spy open the kingdom map, Practice opens the practice room.
+  - Spy mode for now: roles are dealt and shown, the run itself plays like the campaign (sabotage tools come later, see the spy-mode doc).
+- In the practice room the host presses **Esc** (or "Back to lobby") to bring everyone back to the hero-select lobby (picks kept, ready reset). Friends who join mid-run drop straight into the current room with the hero they last previewed in the menu.
 - **Campaign** (`world_map.gd`, `world_map_ui.gd`, `level_gen.gd`, `arena.gd` `build_level`, campaign section of `main.gd`):
   - **Kingdom map** full screen for everyone: 3 regions, sites rolled from the run seed. Hover/click a site for info (combat sites show areas, ~minutes and area names). The **host** clicks a site with a bright pulsing ring and presses **Travel**; guests see "The host picks the next site". The host can abandon the run.
   - **Combat sites** (Level, Mini boss, Mystery, Final boss) build a level: rooms joined by hallways. Rooms are **dark** until someone walks in: then the room's torches and candles light up one after another and its enemies rise (each player carries a dim lantern for the hallways). A room's reward comes only when **every enemy it spawned is dead** (loot/secret room: a chest; boss room: a boss chest and the exit; exit room: the exit). Boss rooms start with a **Skeleton Champion** (big, 500 HP). The **Checkpoint** room still moves the (practice-style) respawn point.
@@ -24,7 +22,7 @@ Godot **4.7** (standard build, GDScript). Open `game/project.godot` in the Godot
   - **Exit:** glowing ring in the last room (opens on arrival, or when the boss room is cleared on boss levels). The host presses **E** on it; guests see a waiting prompt. Mystery sites are dead ends: the party continues from where it came.
   - **Retreat:** host presses **Esc** (or the button) in a level: back to the map, site not cleared, can be picked again.
   - **Non-combat sites** (placeholders): supply cache +40 XP × region, camp +30 XP × region, merchant and event show a message only.
-  - Clearing the final boss at Castle Valdren retakes the kingdom and returns everyone to the tavern. Late joiners land on the map or in the current level.
+  - Clearing the final boss at Castle Valdren retakes the kingdom and returns everyone to the hero-select lobby. Late joiners land on the map or in the current level.
 - Controls: **E** interact · **WASD** move · **Left click / J** attack (aims at the mouse, hold to repeat) · **Right click / K** class ability · **Space / Shift** dodge (invulnerable while rolling) · **Tab** stat graph · **M** big map (levels) · **F** Phoenix Feather on a downed teammate.
 - **Mana:** blue bar under HP. Base 100 plus mana from the stat graph, regenerates 7/s. The line under the bars shows your ability, its cost and cooldown.
 - **Classes** (numbers in `player.gd`):
@@ -33,7 +31,7 @@ Godot **4.7** (standard build, GDScript). Open `game/project.godot` in the Godot
   - **Mage:** magic missiles. Right click (hold): charge a big missile; you move slower; at 1 s the orb flashes white: release to launch (explodes on impact, 30 mana). Releasing before the flash fizzles it: 8 mana and a 2.5 s cooldown.
   - **Rogue:** fast knife slashes. Right click: **dash** 6 m toward the cursor, through enemies, cutting each one; untouchable while dashing (25 mana, 4 s).
   - **Archer:** arrows (crossbow model, the pack has no bow). Right click: **3 arrows** in quick succession; auto attacks pause ~1 s after (20 mana, 5 s).
-- **XP and levels:** kills give XP (minion 10, rogue 15, warrior 25, champion 150). Host picks the split in the tavern panel: **Damage-weighted** (share of damage dealt) or **Shared** (full XP to everyone). XP bar bottom-left. Level-ups give +1 stat-graph point. All stats come from graph nodes (no separate stat points). Progress lasts until you leave the session.
+- **XP and levels:** kills give XP (minion 10, rogue 15, warrior 25, champion 150). Host picks the split in the lobby's party panel: **Damage-weighted** (share of damage dealt) or **Shared** (full XP to everyone). XP bar bottom-left. Level-ups give +1 stat-graph point. All stats come from graph nodes (no separate stat points). Progress lasts until you leave the session.
 - **Stat graph (Tab):** click a node next to your owned nodes to allocate, click again to refund. Taking a gate locks the other branches. Pick an origin while nothing is allocated. Stats marked `*` affect gameplay now (HP, damage, melee damage, crit, move speed, armor, attack speed); the rest are shown only, keystone effects not yet implemented.
 - Skeleton waves spawn from the north half of the room; clear a wave and a bigger one comes 3 s later. Dying respawns you after 3 s.
 
@@ -61,8 +59,8 @@ scenes/player.tscn     player body + replication
 scenes/enemy.tscn      skeleton body + replication
 scripts/inputs.gd      input actions (registered in code)
 scripts/net.gd         ENet host/join
-scripts/main.gd        menu, lobby, level select, HUD, level seed, waves, hit resolution (host), campaign flow
-scripts/arena.gd       tavern lobby (fixed layout, war table), seeded 7x7-tile practice room, campaign level rooms + enemy pathing
+scripts/main.gd        game flow, lobby state (picks, ready, countdown, spy roles), HUD, level seed, waves, hit resolution (host), campaign flow
+scripts/arena.gd       hero-select stage, tavern (map backdrop), seeded 7x7-tile practice room, campaign level rooms + enemy pathing
 scripts/player.gd      classes, movement, dodge, attacks, abilities, mana, damage, respawn
 scripts/enemy.gd       skeleton AI (host only, grid pathing in levels), champion, damage, death
 scripts/world_map.gd   kingdom map generator (seeded sites and routes)
@@ -85,7 +83,10 @@ scripts/health_bar.gd  enemy HP bar (shows on damage, fades after 2 s)
 scripts/progress.gd    autoload: local level, XP, origin, allocated graph nodes, gold, stat cards, relics, stat totals
 scripts/stat_graph.gd  stat graph data + layout (70 nodes, ported from prototypes/stat-graph)
 scripts/stat_graph_ui.gd  Tab screen: drawn graph, origin, totals
-scripts/character_preview.gd  main menu 3D character preview
+scripts/character_preview.gd  3D character preview (main menu, loading screen)
+scripts/main_menu.gd   main menu (mode list, mode card, create / join)
+scripts/hero_select.gd hero-select lobby UI, pedestal models, countdown text, loading / role screen
+scripts/menu_style.gd  shared colours, fonts, hero blurbs and mode texts for the menu and lobby
 assets/kaykit/         CC0 models (characters, skeletons, dungeon) + licenses
 assets/fonts/          map lettering: Cinzel, IM Fell English, Alegreya Sans (OFL licences alongside)
 ```
@@ -103,7 +104,7 @@ All numbers are constants at the top of the scripts:
 
 ## Test shortcuts
 
-Command-line args after `--`: `--host` (host and open the lobby), `--host --practice` (go straight to the practice room), `--host --campaign` (new run, kingdom map), `--host --level` (straight into the first site's level), `--join=127.0.0.1`.
+Command-line args after `--`: `--host` (host and open the hero-select lobby), `--mode=spy|practice` (lobby mode), `--pick=N` (pick hero N and lock in once in the lobby), `--host --practice` (go straight to the practice room), `--host --campaign` (new run, kingdom map), `--host --level` (straight into the first site's level), `--join=127.0.0.1`.
 
 ## Networking model (prototype)
 
@@ -126,3 +127,5 @@ Challenge rooms, relics, revive (2026-12-09): every test takes `-- --port=N` (ne
 - `tools/loot_test.gd` (58 checks; `--serve` + `--guest` 24 checks): odds per source (no Legendary outside boss chests, Mythical only miniboss/elite), one-time and per-player chests, refusals, room chests, relic effects, HUD.
 - `tools/revive_test.gd` (53 checks, starts its own guest): downed, enemies ignore downed players, hold-E revive, skeleton, shrine costs, feather, wipe -> map, practice respawn. `-- --revive-window=N` shortens the 120 s window.
 - `tools/feature_shots.gd` renders the sealed challenge room with elites, the reward chest and a downed player (xvfb + lavapipe).
+- `tools/lobby_test.gd` (37 checks per mode, starts its own guest; `-- --mode=spy|practice`): menu to lobby, lock in needs a pick, no hero change while locked in, countdown starts only when all are ready and cancels on step-out, loading screen, one spy dealt, both players spawn with their picked heroes, a level still builds, back to the lobby keeps picks, a quitting guest leaves the roster.
+- `tools/lobby_shots.gd` renders the menu, the lobby (choosing, waiting, countdown) and the loading screens (xvfb + lavapipe).

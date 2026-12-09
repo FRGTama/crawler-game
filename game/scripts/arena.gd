@@ -204,6 +204,77 @@ func _build_props() -> void:
 		_box(Vector3(1.6, 2, 1.6), pos + Vector3(0, 1, 0))
 
 
+# ---------------------------------------------------------------- hero select (lobby stage)
+
+## The lobby's fixed stage (hero_select.gd puts the party on the pedestals and owns the camera): a hall
+## with a burning sky behind arched windows, torches, banners and five stone pedestals in a V.
+const HERO_PEDESTALS := [Vector3(0, 0, 1.2), Vector3(-2.3, 0, -0.4), Vector3(2.3, 0, -0.4),
+	Vector3(-4.3, 0, -1.9), Vector3(4.3, 0, -1.9)]
+const PEDESTAL_H := 0.45
+
+
+func build_hero_select() -> void:
+	clear()
+	for ix in range(-3, 3):
+		for iz in range(-2, 2):
+			_piece("floor_tile_large", Vector3(ix * 4.0 + 2.0, 0, iz * 4.0 + 2.0), 90.0 * ((ix + iz + 6) % 4))
+	_box(Vector3(24, 1, 16), Vector3(0, -0.5, 0))
+	var back := ["wall", "wall_archedwindow_open", "wall_arched", "wall_archedwindow_open", "wall_archedwindow_open", "wall_arched", "wall_archedwindow_open", "wall"]
+	for i in back.size():
+		_piece(back[i], Vector3(-14.0 + 4.0 * i, 0, -6.0), 0.0)
+	for x in [-14.0, 18.0, -6.0, 10.0]:
+		_piece("pillar", Vector3(x - 2.0, 0, -6.0))
+	for z in [-2.0, 2.0]:
+		_piece("wall", Vector3(-12.0, 0, z), 90.0)
+		_piece("wall", Vector3(12.0, 0, z), 90.0)
+	# Burning sky seen through the windows.
+	var sky := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(40, 14)
+	sky.mesh = quad
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var grad := Gradient.new()
+	grad.set_color(0, Color("dd8146"))
+	grad.set_color(1, Color("3a0f0c"))
+	grad.add_point(0.4, Color("9a3524"))
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill_from = Vector2(0, 1)
+	tex.fill_to = Vector2(0, 0)
+	mat.albedo_texture = tex
+	sky.material_override = mat
+	sky.position = Vector3(0, 5, -8.5)
+	add_child(sky)
+	for x in [-10.0, -2.0, 6.0]:
+		_torch(Vector3(x, 2.2, -5.5), 0.0)
+	for x in [-6.0, 2.0, 10.0]:
+		_piece(REGION_BANNERS[0] if x < 0 else "banner_patternA_red", Vector3(x - 2.0, 0, -5.9))
+	for i in HERO_PEDESTALS.size():
+		var p: Vector3 = HERO_PEDESTALS[i]
+		var ped := MeshInstance3D.new()
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.95 if i == 0 else 0.8
+		cyl.bottom_radius = cyl.top_radius + 0.12
+		cyl.height = PEDESTAL_H
+		ped.mesh = cyl
+		var pm := StandardMaterial3D.new()
+		pm.albedo_color = Color("4a4038")
+		pm.roughness = 0.9
+		ped.material_override = pm
+		ped.position = p + Vector3(0, PEDESTAL_H / 2.0, 0)
+		add_child(ped)
+	for side in [-1.0, 1.0]:
+		_piece("barrel_small_stack", Vector3(side * 9.5, 0, -4.4))
+		_piece("candle_triple", Vector3(side * 7.6, 0, -4.6))
+	var fill := OmniLight3D.new()
+	fill.light_color = Color(1.0, 0.72, 0.45)
+	fill.light_energy = 1.4
+	fill.omni_range = 14.0
+	fill.position = Vector3(0, 5, 4)
+	add_child(fill)
+
+
 # ---------------------------------------------------------------- tavern (lobby)
 
 const TAV_W := 10.0  # half width (x), 5 tiles

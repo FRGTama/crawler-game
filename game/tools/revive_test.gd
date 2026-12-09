@@ -201,10 +201,11 @@ func _host() -> void:
 	guest_pid = OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"),
 		"-s", "res://tools/revive_test.gd", "--", "--guest", "--port=%d" % port])
 	_p("guest process %d" % guest_pid)
-	await _until(func() -> bool: return main.players.get_child_count() >= 2, 20.0)
-	for p in main.players.get_children():
-		if p.name != "1":
-			guest_id = p.name.to_int()
+	# The hero-select lobby has no player nodes: wait for the guest on the roster.
+	await _until(func() -> bool: return main.lobby.size() >= 2, 20.0)
+	for id in main.lobby:
+		if id != 1:
+			guest_id = id
 	if guest_id == 0:
 		_check(false, "guest joined")
 		_finish()

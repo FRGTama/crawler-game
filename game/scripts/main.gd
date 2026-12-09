@@ -1,7 +1,8 @@
 extends Node3D
-## Game flow: main menu -> tavern lobby -> practice room, or campaign: kingdom map -> level -> map ... -> final boss.
-## Everyone walks around the tavern; the host picks at the war table (E). In the campaign the host picks
-## each site on the map (world_map.gd); combat sites are levels built from level_gen.gd by arena.gd.
+## Game flow: main menu (main_menu.gd: Campaign / Demon King's Spy / Practice, then Create or Join)
+## -> hero-select lobby (hero_select.gd: pick, lock in, countdown, loading) -> the run: practice room, or
+## campaign: kingdom map -> level -> map ... -> final boss -> back to the lobby. In the campaign the host
+## picks each site on the map (world_map.gd); combat sites are levels built from level_gen.gd by arena.gd.
 ## The host owns the lobby, the level choice, the level seed, enemy spawning and hit resolution.
 ## Level systems live in child nodes (same path on every peer, so they can use RPCs):
 ##   Rooms (rooms.gd): room triggers, per-room enemies and rewards, lights, minimap
@@ -19,9 +20,10 @@ const ENEMY_SCRIPT := preload("res://scripts/enemy.gd")
 const PLAYER_SCRIPT := preload("res://scripts/player.gd")
 const PROJECTILE_SCRIPT := preload("res://scripts/projectile.gd")
 const WAVE_DELAY := 3.0
-const WAR_TABLE_RANGE := 3.6
+const COUNTDOWN := 3            # seconds between "everyone is ready" and the loading screen
+const MAIN_MENU := preload("res://scripts/main_menu.gd")
+const HERO_SELECT := preload("res://scripts/hero_select.gd")
 const STAT_GRAPH_UI := preload("res://scripts/stat_graph_ui.gd")
-const CHARACTER_PREVIEW := preload("res://scripts/character_preview.gd")
 const WORLD_MAP := preload("res://scripts/world_map.gd")
 const LEVEL_GEN := preload("res://scripts/level_gen.gd")
 const WORLD_MAP_UI := preload("res://scripts/world_map_ui.gd")
@@ -41,7 +43,17 @@ enum XpMode {WEIGHTED, SHARED}
 var state := State.MENU
 var level_seed := 0
 var wave := 0
-var lobby_names := {}  # peer id -> display name (authoritative on the host)
+var lobby_names := {}  # peer id -> display name (derived from `lobby`; loot and the map read it)
+var lobby := {}        # peer id -> {name, cls (-1 = choosing), ready}; host-authoritative
+var lobby_mode := "campaign"   # "campaign" | "spy" | "practice", chosen by the host in the main menu
+var my_role := ""      # this peer's secret role in spy mode: "spy" | "hero" ("" in other modes)
+var spy_peer := -1     # host only: who the spy is this run
+var hero_select: Node  # child "HeroSelect" (hero_select.gd)
+var _countdown := 0
+var _countdown_run := 0
+var _launching := false
+var _lobby_address := ""
+var _joined_address := "127.0.0.1"
 var _spawn_rng := RandomNumberGenerator.new()
 var _wave_pending := false
 var _level_run := 0  # bumps every time a level starts/ends, cancels stale wave timers
@@ -68,20 +80,10 @@ var loot: Node
 var revive: Node
 var ui_layer: CanvasLayer       # HUD layer; systems add their own UI here
 var ui_blockers := {}           # name -> true while a system's full-screen UI is open (players ignore input)
-var _interact_owner: Node = null  # system whose prompt is showing (null = exit / war table / none)
+var _interact_owner: Node = null  # system whose prompt is showing (null = exit / none)
 
 # UI (built in code to keep scenes small)
-var _menu: Control
-var _preview: SubViewportContainer
-var _char_label: Label
-var _char_desc: Label
-var _status: Label
-var _name_edit: LineEdit
-var _address_edit: LineEdit
-var _lobby: Control          # party panel (top-left, tavern only)
-var _lobby_info: Label
-var _lobby_list: VBoxContainer
-var _levels: Control         # level select panel (opened at the war table)
+var _main_menu: Control       # main_menu.gd
 var _prompt: Label           # interaction prompt (bottom centre)
 var _hud: Control
 var _hud_label: Label
@@ -93,7 +95,6 @@ var _xp_bar: ProgressBar
 var _xp_label: Label
 var _toast: Label
 var _graph: Control
-var _xp_mode_btn: OptionButton
 var _map_ui: Control
 
 
@@ -102,13 +103,28 @@ func _ready() -> void:
 	_projectiles.name = "Projectiles"
 	add_child(_projectiles)
 	_build_ui()
+	hero_select = HERO_SELECT.new()
+	hero_select.name = "HeroSelect"
+	hero_select.main = self
+	add_child(hero_select)
+	ui_layer.add_child(hero_select.ui)
+	ui_layer.add_child(hero_select.loading)
+	ui_layer.move_child(_toast, -1)
+	hero_select.pick_requested.connect(func(c: int) -> void: request_hero.rpc_id(1, c))
+	hero_select.ready_requested.connect(func(on: bool) -> void: request_lock_in.rpc_id(1, on))
+	hero_select.leave_requested.connect(_leave)
+	hero_select.xp_mode_requested.connect(func(i: int) -> void:
+		if multiplayer.is_server():
+			_set_xp_mode.rpc(i)
+		else:
+			hero_select.set_xp_mode(xp_mode))
 	for pair in [["Rooms", ROOMS_SCRIPT], ["Challenge", CHALLENGE_SCRIPT], ["Loot", LOOT_SCRIPT], ["Revive", REVIVE_SCRIPT]]:
 		var n: Node = pair[1].new()
 		n.name = pair[0]
 		n.set("main", self)
 		add_child(n)
 		set(pair[0].to_lower(), n)
-	Net.status_changed.connect(func(text: String) -> void: _status.text = text)
+	Net.status_changed.connect(func(text: String) -> void: _main_menu.status.text = text)
 	Net.session_started.connect(_on_session_started)
 	multiplayer.peer_connected.connect(_on_peer_connected)
 	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
@@ -118,9 +134,21 @@ func _ready() -> void:
 	_parse_command_line()
 
 
-## Testing shortcuts after the Godot arguments: `-- --host [--practice]` or `-- --join=127.0.0.1`.
+## Testing shortcuts after the Godot arguments: `-- --host [--mode=spy|practice] [--practice|--campaign|--level]`
+## (no run flag = stay in the hero-select lobby) or `-- --join=127.0.0.1`. `--pick=N` picks hero N in the
+## lobby and locks in (host or guest).
 func _parse_command_line() -> void:
 	var args := OS.get_cmdline_user_args()
+	for arg in args:
+		if arg.begins_with("--mode="):
+			lobby_mode = arg.get_slice("=", 1)
+		elif arg.begins_with("--pick="):
+			var c := int(arg.get_slice("=", 1))
+			Net.local_character = c
+			Net.session_started.connect(func() -> void:
+				await get_tree().create_timer(0.5).timeout
+				request_hero.rpc_id(1, c)
+				request_lock_in.rpc_id(1, true), CONNECT_ONE_SHOT)
 	for arg in args:
 		if arg == "--host":
 			Net.host_game("Host")
@@ -131,22 +159,32 @@ func _parse_command_line() -> void:
 				if "--level" in args:  # straight into the first site's level
 					_travel(WORLD_MAP.reachable(_map_ui.map, 0, [0])[0])
 		elif arg.begins_with("--join="):
-			Net.join_game(arg.get_slice("=", 1), "Guest")
+			_joined_address = arg.get_slice("=", 1)
+			Net.join_game(_joined_address, "Guest")
 
 
-# ---------------------------------------------------------------- session / lobby
+# ---------------------------------------------------------------- session / lobby (hero select)
+# The host owns `lobby` (peer -> {name, cls, ready}) and broadcasts it with _sync_lobby. Nobody has a
+# player node in the lobby; picks become Net.local_character on each peer just before the run spawns.
+# When every member has locked in, the host counts down, deals spy roles (spy mode), shows everyone the
+# loading screen, then starts the run (campaign / spy: kingdom map; practice: the practice room).
 
 func _on_session_started() -> void:
 	if multiplayer.is_server():
-		lobby_names = {1: Net.local_name}
+		lobby = {1: {"name": Net.local_name.left(24), "cls": -1, "ready": false}}
+		_lobby_address = _host_address()
 		_enter_lobby.rpc()
-		_spawn_player(1)
+		_sync_lobby_all()
 	else:
 		_register_name.rpc_id(1, Net.local_name)
 
 
 func _on_peer_connected(id: int) -> void:
 	if not multiplayer.is_server():
+		return
+	_set_xp_mode.rpc_id(id, xp_mode)
+	if state in [State.MENU, State.LOBBY]:
+		_enter_lobby.rpc_id(id)  # the roster arrives with _register_name
 		return
 	if state == State.PRACTICE:
 		_enter_practice.rpc_id(id, level_seed, wave)
@@ -157,80 +195,191 @@ func _on_peer_connected(id: int) -> void:
 		_set_exit.rpc_id(id, exit_open)
 		for sys in _systems():
 			sys.sync_to(id)
-	else:
-		_enter_lobby.rpc_id(id)
-	_set_xp_mode.rpc_id(id, xp_mode)
-	_spawn_player(id)
+	_spawn_player(id)  # joined mid-run: plays the class they last looked at in the menu
 
 
 func _on_peer_disconnected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
-	lobby_names.erase(id)
-	_sync_lobby.rpc(lobby_names)
+	lobby.erase(id)
+	_cancel_countdown()
+	_sync_lobby_all()
 	var p := players.get_node_or_null(str(id))
 	if p:
 		p.queue_free()
+	_check_all_ready()
 
 
-## Guest -> host: tell the host our display name.
+## Guest -> host: tell the host our display name (joins the roster with no hero picked).
 @rpc("any_peer", "call_remote", "reliable")
 func _register_name(player_name: String) -> void:
 	if not multiplayer.is_server():
 		return
-	lobby_names[multiplayer.get_remote_sender_id()] = player_name.left(24)
-	_sync_lobby.rpc(lobby_names)
+	var id := multiplayer.get_remote_sender_id()
+	var cls := -1
+	if lobby.has(id):
+		cls = lobby[id].cls
+	lobby[id] = {"name": player_name.strip_edges().left(24), "cls": cls, "ready": false}
+	_cancel_countdown()
+	_sync_lobby_all()
 
 
-## Host -> everyone: the current lobby roster.
+## Host: broadcast the roster (and the countdown, 0 = none).
+func _sync_lobby_all() -> void:
+	_sync_lobby.rpc(lobby, lobby_mode, _countdown)
+
+
+## Host -> everyone: the lobby roster, mode and countdown.
 @rpc("authority", "call_local", "reliable")
-func _sync_lobby(names: Dictionary) -> void:
-	lobby_names = names
-	_refresh_lobby_list()
+func _sync_lobby(roster: Dictionary, mode: String, countdown: int) -> void:
+	lobby = roster
+	lobby_mode = mode
+	_countdown = countdown
+	lobby_names = {}
+	for id in roster:
+		lobby_names[id] = roster[id].name
+	if state == State.LOBBY:
+		hero_select.refresh(lobby, lobby_mode, multiplayer.get_unique_id(), countdown)
 
 
-## Host -> everyone: go to (or stay in) the tavern.
+## Anyone -> host: pick a hero (only while not locked in).
+@rpc("any_peer", "call_local", "reliable")
+func request_hero(cls: int) -> void:
+	var id := _sender()
+	if not multiplayer.is_server() or state != State.LOBBY or _launching or not lobby.has(id):
+		return
+	if cls < 0 or cls >= PLAYER_SCRIPT.CLASSES.size() or lobby[id].ready:
+		return
+	lobby[id].cls = cls
+	_sync_lobby_all()
+
+
+## Anyone -> host: lock in (needs a pick) or step back out.
+@rpc("any_peer", "call_local", "reliable")
+func request_lock_in(on: bool) -> void:
+	var id := _sender()
+	if not multiplayer.is_server() or state != State.LOBBY or _launching or not lobby.has(id):
+		return
+	if on and lobby[id].cls < 0:
+		return
+	lobby[id].ready = on
+	if not on:
+		_cancel_countdown()
+	_sync_lobby_all()
+	_check_all_ready()
+
+
+## Host: everyone locked in -> start the countdown.
+func _check_all_ready() -> void:
+	if not multiplayer.is_server() or state != State.LOBBY or _launching or _countdown > 0 or lobby.is_empty():
+		return
+	for id in lobby:
+		if not lobby[id].ready or lobby[id].cls < 0:
+			return
+	_run_countdown()
+
+
+func _run_countdown() -> void:
+	_countdown_run += 1
+	var run := _countdown_run
+	for n in range(COUNTDOWN, 0, -1):
+		_countdown = n
+		_sync_lobby_all()
+		await get_tree().create_timer(1.0).timeout
+		if run != _countdown_run or state != State.LOBBY:
+			return
+	_countdown = 0
+	_launch()
+
+
+## Host: someone unreadied, left or joined during the countdown.
+func _cancel_countdown() -> void:
+	if _countdown > 0:
+		_countdown = 0
+		_countdown_run += 1
+
+
+## Host: deal roles, show everyone the loading screen, then start the run.
+func _launch() -> void:
+	_launching = true
+	var ids := lobby.keys()
+	spy_peer = -1
+	if lobby_mode == "spy" and ids.size() >= 2:
+		spy_peer = ids[randi() % ids.size()]
+	for id in ids:
+		var role := ""
+		if lobby_mode == "spy":
+			role = "spy" if id == spy_peer else "hero"
+		_begin_loading.rpc_id(id, lobby_mode, role, lobby[id].cls)
+	var run := _countdown_run
+	await get_tree().create_timer(hero_select.LOAD_TIME).timeout
+	if run != _countdown_run or state != State.LOBBY:
+		return
+	_launching = false
+	if lobby_mode == "practice":
+		_start_practice()
+	else:
+		_start_campaign()
+
+
+## Host -> one peer: your hero (and, in spy mode, your secret role). Only you are told your role.
+@rpc("authority", "call_local", "reliable")
+func _begin_loading(mode: String, role: String, cls: int) -> void:
+	my_role = role
+	if cls >= 0:
+		Net.local_character = cls
+	hero_select.show_loading(mode, role, cls)
+
+
+## Host -> everyone: show the hero-select lobby (session start, end of a run, Esc from practice).
 @rpc("authority", "call_local", "reliable")
 func _enter_lobby() -> void:
 	state = State.LOBBY
 	_level_run += 1
+	_launching = false
 	_reset_systems()
 	_clear_projectiles()
-	arena.build_tavern()
-	_menu.visible = false
-	_hud.visible = true
-	_hud_label.visible = false
-	_back_btn.visible = false
-	_levels.visible = false
+	_main_menu.visible = false
+	_hud.visible = false
+	_prompt.visible = false
 	_map_ui.visible = false
-	_lobby.visible = true
-	_xp_mode_btn.disabled = not multiplayer.is_server()
-	_lobby_info.text = ("Hosting on port %d. Friends join with your IP." % Net.PORT) if multiplayer.is_server() else "Connected to the host."
-	_refresh_lobby_list()
+	hero_select.hide_loading()
+	hero_select.enter(_lobby_address if multiplayer.is_server() else "%s  ·  port %d" % [_joined_address, Net.PORT])
+	hero_select.set_xp_mode(xp_mode)
+	hero_select.refresh(lobby, lobby_mode, multiplayer.get_unique_id(), _countdown)
 
 
-func _refresh_lobby_list() -> void:
-	if _lobby_list == null:
-		return
-	for c in _lobby_list.get_children():
-		c.queue_free()
-	var ids := lobby_names.keys()
-	ids.sort()
-	for id in ids:
-		var row := Label.new()
-		var tag := "  (host)" if id == 1 else ""
-		var me := "  (you)" if id == multiplayer.get_unique_id() else ""
-		row.text = "• %s%s%s" % [lobby_names[id], tag, me]
-		_lobby_list.add_child(row)
+## Every peer, when a run screen opens: take down the lobby and the loading screen.
+func _leave_lobby_ui() -> void:
+	hero_select.exit()
+	hero_select.hide_loading()
+	_main_menu.visible = false
 
 
+## Host: the address friends type to join (first private IPv4 of this machine).
+func _host_address() -> String:
+	var best := "127.0.0.1"
+	for a: String in IP.get_local_addresses():
+		if a.contains(":") or a.begins_with("127.") or a.begins_with("169.254."):
+			continue
+		if a.begins_with("192.168.") or a.begins_with("10.") or a.begins_with("172."):
+			return "%s  ·  port %d" % [a, Net.PORT]
+		best = a
+	return "%s  ·  port %d" % [best, Net.PORT]
+
+
+## Host: the run ended (boss down, abandoned, Esc from practice). Back to hero select, picks kept.
 func _back_to_lobby() -> void:
 	if not multiplayer.is_server() or state in [State.MENU, State.LOBBY]:
 		return
 	_clear_actors()
 	wave = 0
+	for id in lobby:
+		lobby[id].ready = false
+	_countdown = 0
+	_countdown_run += 1
 	_enter_lobby.rpc()
-	_respawn_party()
+	_sync_lobby_all()
 
 
 ## Host: remove every player and enemy (the spawners despawn them on all peers).
@@ -243,7 +392,7 @@ func _clear_actors() -> void:
 
 ## Host: one player per party member, spawned into the current room.
 func _respawn_party() -> void:
-	var ids := lobby_names.keys()
+	var ids := lobby.keys()
 	ids.sort()
 	for id in ids:
 		_spawn_player(id)
@@ -261,7 +410,6 @@ func _leave() -> void:
 func _start_practice() -> void:
 	if not multiplayer.is_server():
 		return
-	_levels.visible = false
 	_clear_actors()
 	level_seed = randi()
 	_spawn_rng.seed = level_seed
@@ -285,9 +433,7 @@ func _enter_practice(seed_value: int, wave_number: int) -> void:
 
 
 func _show_level_hud() -> void:
-	_menu.visible = false
-	_lobby.visible = false
-	_levels.visible = false
+	_leave_lobby_ui()
 	_map_ui.visible = false
 	_prompt.visible = false
 	_hud.visible = true
@@ -544,8 +690,8 @@ func award_xp(xp: int, damage_by: Dictionary) -> void:
 @rpc("authority", "call_local", "reliable")
 func _set_xp_mode(mode: int) -> void:
 	xp_mode = mode
-	if _xp_mode_btn:
-		_xp_mode_btn.select(mode)
+	if hero_select:
+		hero_select.set_xp_mode(mode)
 
 
 func _update_xp_bar() -> void:
@@ -570,13 +716,11 @@ func _on_leveled_up(new_level: int) -> void:
 
 func _toggle_graph(open: bool) -> void:
 	_graph.visible = open
-	if open:
-		_levels.visible = false
 	ui_open = open
 
 
 func _process(_delta: float) -> void:
-	if state == State.MENU:
+	if state in [State.MENU, State.LOBBY]:
 		return
 	var me := players.get_node_or_null(str(multiplayer.get_unique_id()))
 	if me:
@@ -587,9 +731,6 @@ func _process(_delta: float) -> void:
 		_mana_bar.value = me.mana
 		_ability_label.text = me.ability_status()
 	ui_open = _graph.visible or state == State.MAP or not ui_blockers.is_empty()
-	if state == State.LOBBY:
-		_update_war_table_prompt(me)
-		return
 	if state == State.MAP:
 		return
 	if state == State.LEVEL:
@@ -600,31 +741,18 @@ func _process(_delta: float) -> void:
 		role, wave, players.get_child_count(), enemies.get_child_count(), level_seed]
 
 
-func _update_war_table_prompt(me: Node3D) -> void:
-	var near := me != null and me.global_position.distance_to(arena.war_table_pos) < WAR_TABLE_RANGE
-	_prompt.visible = near and not _levels.visible
-	if near:
-		_prompt.text = "[E]  Choose a level" if multiplayer.is_server() else "The host chooses the level at the war table"
-	elif _levels.visible:
-		_levels.visible = false
-
-
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("stat_graph") and state != State.MENU:
+	if event.is_action_pressed("stat_graph") and state not in [State.MENU, State.LOBBY]:
 		_toggle_graph(not _graph.visible)
 		get_viewport().set_input_as_handled()
 		return
 	if event.is_action_pressed("ui_cancel"):
 		if _graph.visible:
 			_toggle_graph(false)
-		elif _levels.visible:
-			_levels.visible = false
 		elif state == State.PRACTICE and multiplayer.is_server():
 			_back_to_lobby()
 		elif state == State.LEVEL and multiplayer.is_server():
 			_retreat()
-	elif event.is_action_pressed("interact") and state == State.LOBBY and _prompt.visible and multiplayer.is_server():
-		_levels.visible = true
 	elif event.is_action_pressed("interact") and state == State.LEVEL and _prompt.visible and not ui_open:
 		var me := players.get_node_or_null(str(multiplayer.get_unique_id()))
 		if _interact_owner != null:
@@ -640,89 +768,16 @@ func _build_ui() -> void:
 	add_child(layer)
 	ui_layer = layer
 
-	# Main menu
-	_menu = _panel(layer)
-	var box := _menu.get_child(0)
-	_title(box, "The Fallen Kingdom of Valdren")
-	_preview = CHARACTER_PREVIEW.new()
-	_preview.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	box.add_child(_preview)
-	var char_row := HBoxContainer.new()
-	char_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_child(char_row)
-	_button(char_row, "  <  ", func() -> void: _pick_character(-1))
-	_char_label = Label.new()
-	_char_label.custom_minimum_size = Vector2(200, 0)
-	_char_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_char_label.add_theme_font_size_override("font_size", 22)
-	char_row.add_child(_char_label)
-	_button(char_row, "  >  ", func() -> void: _pick_character(1))
-	_char_desc = Label.new()
-	_char_desc.custom_minimum_size = Vector2(420, 0)
-	_char_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_char_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_char_desc.modulate = Color(1, 1, 1, 0.8)
-	box.add_child(_char_desc)
-	_pick_character(0)
-	_name_edit = _line(box, "Your name", "Player")
-	_address_edit = _line(box, "Host address (to join)", "127.0.0.1")
-	_button(box, "Host game (port %d)" % Net.PORT, func() -> void: Net.host_game(_name_edit.text))
-	_button(box, "Join game", func() -> void: Net.join_game(_address_edit.text, _name_edit.text))
-	_status = Label.new()
-	_status.text = "Host, or join a friend's IP."
-	_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(_status)
-
-	# Tavern: party panel (top-left)
-	_lobby = PanelContainer.new()
-	_lobby.position = Vector2(20, 16)
-	_lobby.visible = false
-	layer.add_child(_lobby)
-	var lb := VBoxContainer.new()
-	lb.custom_minimum_size = Vector2(280, 0)
-	lb.add_theme_constant_override("separation", 6)
-	_lobby.add_child(lb)
-	var tav := Label.new()
-	tav.text = "The Last Hearth (tavern)"
-	tav.add_theme_font_size_override("font_size", 20)
-	lb.add_child(tav)
-	_lobby_info = Label.new()
-	_lobby_info.modulate = Color(1, 1, 1, 0.75)
-	lb.add_child(_lobby_info)
-	_lobby_list = VBoxContainer.new()
-	lb.add_child(_lobby_list)
-	var xr := HBoxContainer.new()
-	var xl := Label.new()
-	xl.text = "XP split (host):"
-	xr.add_child(xl)
-	_xp_mode_btn = OptionButton.new()
-	_xp_mode_btn.add_item("Damage-weighted", XpMode.WEIGHTED)
-	_xp_mode_btn.add_item("Shared (full to all)", XpMode.SHARED)
-	_xp_mode_btn.item_selected.connect(func(i: int) -> void:
-		if multiplayer.is_server():
-			_set_xp_mode.rpc(i)
-		else:
-			_xp_mode_btn.select(xp_mode))
-	xr.add_child(_xp_mode_btn)
-	lb.add_child(xr)
-	var hint := Label.new()
-	hint.text = "Walk to the War Table to pick a level."
-	hint.modulate = Color(1, 0.85, 0.45)
-	lb.add_child(hint)
-	_button(lb, "Leave", _leave)
-
-	# Tavern: level select (opened at the war table)
-	_levels = _panel(layer)
-	_levels.visible = false
-	var lv := _levels.get_child(0)
-	_title(lv, "War Table")
-	var pick := Label.new()
-	pick.text = "Where does the party march?"
-	pick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lv.add_child(pick)
-	_button(lv, "Practice room  (test arena, endless waves)", _start_practice)
-	_button(lv, "Campaign: The Fallen Kingdom  (new run, kingdom map)", _start_campaign)
-	_button(lv, "Close (Esc)", func() -> void: _levels.visible = false)
+	# Main menu (full screen; Create / Join start the session, which opens the hero-select lobby)
+	_main_menu = MAIN_MENU.new()
+	_main_menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_main_menu.create_requested.connect(func(mode: String, player_name: String) -> void:
+		lobby_mode = mode
+		Net.host_game(player_name))
+	_main_menu.join_requested.connect(func(address: String, player_name: String) -> void:
+		_joined_address = address
+		Net.join_game(address, player_name))
+	layer.add_child(_main_menu)
 
 	# Interaction prompt (bottom centre)
 	_prompt = Label.new()
@@ -819,52 +874,6 @@ func _build_ui() -> void:
 	layer.add_child(_graph)
 
 
-## Main menu: cycle the class (model, attack and right-click ability).
-func _pick_character(step: int) -> void:
-	var count: int = PLAYER_SCRIPT.CLASSES.size()
-	Net.local_character = posmod(Net.local_character + step, count)
-	_char_label.text = PLAYER_SCRIPT.CLASSES[Net.local_character].name
-	_char_desc.text = PLAYER_SCRIPT.CLASSES[Net.local_character].desc
-	_preview.show_character(Net.local_character)
-
-
-func _panel(layer: CanvasLayer) -> PanelContainer:
-	var panel := PanelContainer.new()
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	panel.grow_vertical = Control.GROW_DIRECTION_BOTH
-	layer.add_child(panel)
-	var box := VBoxContainer.new()
-	box.custom_minimum_size = Vector2(420, 0)
-	box.add_theme_constant_override("separation", 10)
-	panel.add_child(box)
-	return panel
-
-
-func _title(parent: Node, text: String) -> void:
-	var t := Label.new()
-	t.text = text
-	t.add_theme_font_size_override("font_size", 26)
-	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	parent.add_child(t)
-
-
-func _button(parent: Node, text: String, action: Callable) -> Button:
-	var b := Button.new()
-	b.text = text
-	b.pressed.connect(action)
-	parent.add_child(b)
-	return b
-
-
-func _line(parent: Node, placeholder: String, value: String) -> LineEdit:
-	var e := LineEdit.new()
-	e.placeholder_text = placeholder
-	e.text = value
-	parent.add_child(e)
-	return e
-
-
 # ---------------------------------------------------------------- campaign (kingdom map + levels)
 
 ## Host: start a new run. Everyone sees the map; the party stands on the start banner.
@@ -895,9 +904,7 @@ func _enter_map(seed_value: int, visited: Array, current: int) -> void:
 	run_current = current
 	site_id = -1
 	arena.build_tavern()
-	_menu.visible = false
-	_lobby.visible = false
-	_levels.visible = false
+	_leave_lobby_ui()
 	_prompt.visible = false
 	_hud.visible = true
 	_hud_label.visible = false
@@ -980,9 +987,7 @@ func _complete_site(id: int) -> void:
 		run_current = id
 	if node.type == WORLD_MAP.Site.BOSS:
 		_announce.rpc("Castle Valdren falls. The kingdom is retaken!")
-		_clear_actors()
-		_enter_lobby.rpc()
-		_respawn_party()
+		_back_to_lobby()
 		return
 	_open_map()
 
