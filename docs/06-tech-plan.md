@@ -52,6 +52,8 @@ In `game/` (details in `game/README.md`):
 
 - **Progression + block** (added 2026-12-09): XP from kills (host computes, damage-weighted or shared, host toggle in tavern), levels, Tab stat graph screen (full graph, origins; stats only from nodes), stats applied to the local player; right-click block. Verified headless (XP both modes, block front/back) and rendered HUD + graph.
 
+- **Character select** (added 2026-12-09): main menu with 3D preview, cosmetic model choice synced to all peers (`character` on player).
+
 ## Prototype scope (smallest playable slice)
 
 1. ~~Isometric camera, movement + dodge, one melee attack, health.~~ done (M1)

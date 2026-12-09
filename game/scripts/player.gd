@@ -33,6 +33,7 @@ const MELEE_RANGE := 2.6
 const MELEE_INNER := 0.8      # enemies this close are hit at mid-swing regardless of angle
 
 const MODELS := ["Knight", "Barbarian", "Mage", "Rogue", "Rogue_Hooded"]
+const MODEL_NAMES := ["Knight", "Barbarian", "Mage", "Rogue", "Hooded Rogue"]  # shown in the main menu
 ## Extra weapons baked into the KayKit models; each model keeps one loadout visible.
 const HIDDEN_PARTS := ["1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "2H_Sword",
 	"1H_Axe_Offhand", "2H_Axe", "Mug", "Spellbook_open", "2H_Staff", "1H_Crossbow", "2H_Crossbow", "Throwable"]
@@ -68,6 +69,12 @@ var block_seq: int = 0:  # bumps on every blocked hit so all peers replay the bl
 var level: int = 1:
 	set(value):
 		level = value
+var character: int = 0:  # index into MODELS, chosen in the main menu (looks only)
+	set(value):
+		var changed := value != character
+		character = value
+		if changed and is_node_ready():
+			_build_model()
 		_update_tag()
 
 var spawn_point := Vector3.ZERO
@@ -111,6 +118,7 @@ func _ready() -> void:
 		# The owner places itself: spawn-time position from the host is not applied to owner-synced nodes.
 		global_position = get_tree().current_scene.arena.player_spawn_point(get_index())
 		display_name = Net.local_name
+		character = Net.local_character
 		Progress.changed.connect(_apply_stats)
 		_apply_stats()
 		hp = max_hp
@@ -144,16 +152,25 @@ func is_dead() -> bool:
 	return _dead
 
 
-func _build_model() -> void:
-	var id := name.to_int()
-	var index := 0 if id == 1 else id % MODELS.size()
-	var scene: PackedScene = load("res://assets/kaykit/characters/%s.glb" % MODELS[index])
+## A character model with the extra baked-in weapons hidden (also used by the menu preview).
+static func make_model(index: int) -> Node3D:
+	var scene: PackedScene = load("res://assets/kaykit/characters/%s.glb" % MODELS[clampi(index, 0, MODELS.size() - 1)])
 	var model: Node3D = scene.instantiate()
-	$Visual.add_child(model)
 	for part: String in HIDDEN_PARTS:
 		var node := model.find_child(part, true, false)
 		if node is Node3D:
 			node.visible = false
+	return model
+
+
+func _build_model() -> void:
+	for c in $Visual.get_children():
+		$Visual.remove_child(c)
+		c.queue_free()
+	_weapon = null
+	_played = &""
+	var model := make_model(character)
+	$Visual.add_child(model)
 	for weapon_name in WEAPONS:
 		var w := model.find_child(weapon_name, true, false)
 		if w is MeshInstance3D and w.visible:

@@ -5,7 +5,7 @@ Godot **4.7** (standard build, GDScript). Open `game/project.godot` in the Godot
 ## Play
 
 - **F5** (or the Play button) runs `scenes/main.tscn`.
-- Menu: **Host game** (you play and others join you) or **Join game** with the host's IP. Port **7777** (UDP).
+- Menu: pick your **character** with < > (3D preview; Knight, Barbarian, Mage, Rogue, Hooded Rogue; looks only, duplicates allowed), then **Host game** (you play and others join you) or **Join game** with the host's IP. Port **7777** (UDP).
 - **Tavern lobby ("The Last Hearth"):** everyone spawns in a 3D tavern and can walk around; party list top-left.
   - The host walks to the **War Table** and presses **E** to open level select:
     - **Practice room**: the test arena with endless skeleton waves, for tuning mechanics.
@@ -52,6 +52,7 @@ scripts/health_bar.gd  enemy HP bar (shows on damage, fades after 2 s)
 scripts/progress.gd    autoload: local level, XP, origin, allocated graph nodes, stat totals
 scripts/stat_graph.gd  stat graph data + layout (70 nodes, ported from prototypes/stat-graph)
 scripts/stat_graph_ui.gd  Tab screen: drawn graph, origin, totals
+scripts/character_preview.gd  main menu 3D character preview
 assets/kaykit/         CC0 models (characters, skeletons, dungeon) + licenses
 ```
 

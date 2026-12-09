@@ -31,6 +31,9 @@ properties/6/replication_mode = 2
 properties/7/path = NodePath(".:block_seq")
 properties/7/spawn = false
 properties/7/replication_mode = 2
+properties/8/path = NodePath(".:character")
+properties/8/spawn = true
+properties/8/replication_mode = 2
 
 [node name="Player" type="CharacterBody3D"]
 collision_layer = 2

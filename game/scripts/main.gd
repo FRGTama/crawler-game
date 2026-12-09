@@ -12,6 +12,7 @@ const PLAYER_SCRIPT := preload("res://scripts/player.gd")
 const WAVE_DELAY := 3.0
 const WAR_TABLE_RANGE := 3.6
 const STAT_GRAPH_UI := preload("res://scripts/stat_graph_ui.gd")
+const CHARACTER_PREVIEW := preload("res://scripts/character_preview.gd")
 enum XpMode {WEIGHTED, SHARED}
 
 @onready var arena: Node3D = $Arena
@@ -31,6 +32,8 @@ var ui_open := false            # a full-screen panel is open: players ignore ga
 
 # UI (built in code to keep scenes small)
 var _menu: Control
+var _preview: SubViewportContainer
+var _char_label: Label
 var _status: Label
 var _name_edit: LineEdit
 var _address_edit: LineEdit
@@ -420,6 +423,20 @@ func _build_ui() -> void:
 	_menu = _panel(layer)
 	var box := _menu.get_child(0)
 	_title(box, "The Fallen Kingdom of Valdren")
+	_preview = CHARACTER_PREVIEW.new()
+	_preview.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(_preview)
+	var char_row := HBoxContainer.new()
+	char_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(char_row)
+	_button(char_row, "  <  ", func() -> void: _pick_character(-1))
+	_char_label = Label.new()
+	_char_label.custom_minimum_size = Vector2(200, 0)
+	_char_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_char_label.add_theme_font_size_override("font_size", 22)
+	char_row.add_child(_char_label)
+	_button(char_row, "  >  ", func() -> void: _pick_character(1))
+	_pick_character(0)
 	_name_edit = _line(box, "Your name", "Player")
 	_address_edit = _line(box, "Host address (to join)", "127.0.0.1")
 	_button(box, "Host game (port %d)" % Net.PORT, func() -> void: Net.host_game(_name_edit.text))
@@ -550,6 +567,14 @@ func _build_ui() -> void:
 	_graph.visible = false
 	_graph.visibility_changed.connect(func() -> void: ui_open = _graph.visible)
 	layer.add_child(_graph)
+
+
+## Main menu: cycle the character model (looks only).
+func _pick_character(step: int) -> void:
+	var count: int = PLAYER_SCRIPT.MODELS.size()
+	Net.local_character = posmod(Net.local_character + step, count)
+	_char_label.text = PLAYER_SCRIPT.MODEL_NAMES[Net.local_character]
+	_preview.show_character(Net.local_character)
 
 
 func _panel(layer: CanvasLayer) -> PanelContainer:
