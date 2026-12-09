@@ -22,9 +22,9 @@ Each map site is a level built from **hand-made chunks stitched along a mostly l
    - first chunk = **entry** (retreat point)
    - middle chunk = **checkpoint** (retreat point) when path length ≥ 6
    - last chunk = exit / mini boss arena / perk shrine or hidden boss (mystery, 50/50) / final boss throne
-   - other path chunks weighted: corridor 40, ambush 30, arena 30, open field 18; no repeats in a row; arena and open field never adjacent; at least one arena
+   - other path chunks weighted: corridor 40, ambush 30, arena 30, challenge (open field) 18; no repeats in a row; arena and challenge never adjacent; at least one arena
 4. **Chunk names** come from a per-region library (e.g. Ashen March: Collapsed barn, Ruined watchtower yard; Drowned Vale: Bog causeway, Flooded mill floor; Hollow Crown: Cathedral nave, Throne room).
-5. **Threat budget per chunk** = base × region multiplier (×1 / ×1.3 / ×1.6) × party scale (0.6 + 0.2 × players). Base: corridor 2, ambush 4, arena 6, open 5, loot 2, secret 3, exit 1, mini boss 12, hidden boss 14, final boss 20.
+5. **Threat budget per chunk** = base × region multiplier (×1 / ×1.3 / ×1.6) × party scale (0.6 + 0.2 × players). Base: corridor 2, ambush 4, arena 6, challenge 5 per wave base, loot 2, secret 3, exit 1, mini boss 12, hidden boss 14, final boss 20.
 6. **Estimated length:** ~1.1 min per main chunk + 0.7 per side chunk + 2 for boss ends → roughly 6–12 min per level (assumption, not decided).
 
 ## In-game (Godot, 2026-12-09)
@@ -38,20 +38,22 @@ Layout: `game/scripts/level_gen.gd` (port of the mock-up `gen()` above, same rul
 
 | Size (tiles) | Roles |
 |---|---|
-| 4×4 | entry, corridor, checkpoint, loot, secret, exit, shrine |
+| 4×4 | entry, corridor, checkpoint, loot, secret, revive shrine, exit, shrine |
 | 6×6 | ambush, arena, hidden boss |
-| 8×8 | open field, mini boss, final boss |
+| 8×8 | challenge (open field), mini boss, final boss |
 
-- **Walls** auto-placed where floor meets empty: north/west edges full walls, south/east low barriers (camera never hidden). Open-field rooms use barriers all round.
+- **Walls** auto-placed where floor meets empty: north/west edges full walls, south/east low barriers (camera never hidden). Challenge rooms use barriers all round.
 - Region sets for floor, wall and banner pieces.
-- **Furnishing by role:** pillars in arenas and boss rooms, cover in ambush rooms, chests in loot/secret, a column in shrines, banner + "Checkpoint" label in checkpoints, torches on north walls. Cover never sits on a room's centre lines, so doorways stay connected.
+- **Furnishing by role:** pillars in arenas and boss rooms, cover in ambush rooms, coins in loot/secret (the chest appears on clear), a column in shrines, an altar in revive shrines, banner + "Checkpoint" label in checkpoints, torches on north and west walls plus candle clusters, all unlit until the room is entered. Cover never sits on a room's centre lines, so doorways stay connected.
 
 **Encounters (host):**
-- A room's enemies spawn when a player first walks in. Budget = base × region mult × (0.6 + 0.2 × players) × `THREAT_SCALE` 2.0. Entry, checkpoint and shrine have base 0.
+- Side rooms: the first is a loot room; a second one is a secret room or (50%) a **revive shrine**.
+- Levels are dark. When a player first walks in, the room's lights come on one after another and its enemies spawn. The room owns those enemies: its reward comes only when all of them are dead. Budget = base × region mult × (0.6 + 0.2 × players) × `THREAT_SCALE` 2.0. Entry, checkpoint and shrine have base 0.
 - Boss rooms start with a **Skeleton Champion** (warrior model ×1.6, 500 HP, 22 dmg, cost 12, 150 XP).
-- **Checkpoint** room moves everyone's respawn point there.
-- Loot / secret / shrine rooms give party XP: 20 / 35 / 60 × region number.
-- **Exit ring** in the last room: normal levels and shrines open it when the party reaches that room; boss levels open it when the boss room is cleared. Host presses **E** at it to finish; guests see a waiting prompt.
+- **Checkpoint** room moves the respawn point (only used by the practice room now: level deaths are downs, decision #38).
+- Rewards on clear: loot / secret rooms spawn a one-time chest; boss rooms a boss chest (mini boss: Mythical guaranteed, final / hidden boss: the Legendary); the mystery shrine gives 60 XP × region number.
+- **Challenge rooms** seal their doorways and run waves (decision #36); clearing them opens the gates and spawns a per-player chest.
+- **Exit ring** in the last room opens when that room is cleared (exit room, boss room or mystery shrine). Host presses **E** at it to finish; guests see a waiting prompt.
 
 **Enemy pathing in levels:** AStarGrid2D over floor tiles (pillars and cover blocked), straight line when clear, refreshed every 0.3 s. Enemies ignore players farther than 28 m.
 

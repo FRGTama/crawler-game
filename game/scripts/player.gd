@@ -17,8 +17,18 @@ const DODGE_TIME := 0.2
 const DODGE_COOLDOWN := 0.8
 const HIT_STUN := 0.3
 const MAX_HP := 100           # base; the real max comes from Progress.stats().hp
-const RESPAWN_TIME := 3.0
+const RESPAWN_TIME := 3.0     # practice room only; in campaign levels players are downed instead (revive.gd)
 const CRIT_MULT := 1.5
+
+## Downed / revive (rules and timings in revive.gd). down_state is replicated so every peer shows the body.
+enum Down { UP, DOWNED, SKELETON }
+const REVIVE := preload("res://scripts/revive.gd")
+const REVIVE_INVULN := 1.5     # seconds of invulnerability after getting up
+const STANDUP_SPEED := 2.0     # Lie_StandUp playback speed (2.33 s animation)
+const SKELETON_MODEL := "res://assets/kaykit/skeletons/Skeleton_Minion.glb"
+const SKELETON_POSE := &"Skeletons_Inactive_Floor_Pose"
+const DOWN_COLOR := Color(1.0, 0.3, 0.25)
+const BONES_COLOR := Color(0.8, 0.8, 0.75)
 
 ## Mana: max comes from Progress.stats().mana (base 100). Regenerates all the time.
 const MANA_REGEN := 7.0       # per second
@@ -150,6 +160,7 @@ var block_seq: int = 0:  # bumps on every blocked hit so all peers replay the bl
 var level: int = 1:
 	set(value):
 		level = value
+		_update_tag()
 var character: int = 0:  # class index into CLASSES, chosen in the main menu
 	set(value):
 		var changed := value != character
@@ -163,6 +174,18 @@ var fx_state: int = Fx.NONE:
 		fx_state = value
 		if is_node_ready() and value != old:
 			_on_fx_changed(old)
+var down_state: int = Down.UP:  # Down: downed (revivable) or skeleton; set by the owner
+	set(value):
+		var old := down_state
+		down_state = value
+		if is_node_ready() and value != old:
+			_apply_down_visual(true)
+var down_left: int = 0:  # whole seconds until a downed body turns into a skeleton (owner counts down)
+	set(value):
+		down_left = value
+		if is_node_ready():
+			_update_down_tag()
+var has_feather := false  # owner holds a Phoenix Feather (host: party wipe check, feather revive check)
 
 # Owner-only state.
 var mana := 100.0
@@ -210,6 +233,12 @@ var _fx_t := 0.0              # time since fx_state last changed
 var _last_block_ms := -10000
 var _clock := 0.0             # owner: game time in seconds (combo window, parry window)
 var aim_override: Variant = null  # tests: aim at this ground point instead of the mouse
+var _down_t := 0.0            # owner: seconds until the downed body becomes a skeleton
+var _invuln_t := 0.0          # owner: no damage while > 0 (just got up)
+var _down_tag: Label3D        # every peer: "DOWNED 1:45" / "Skeleton" above the body
+var _down_ring: MeshInstance3D  # every peer: red ring on the floor = revive range
+var _revive_disc: MeshInstance3D  # reviver's peer only: fills the ring while E is held
+var _bones: Node3D            # every peer: skeleton model shown instead of the character
 
 
 func _enter_tree() -> void:
@@ -226,7 +255,9 @@ func _ready() -> void:
 	_trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_trail)
 	_build_orb()
+	_build_down_marker()
 	_update_tag()
+	_apply_down_visual(false)  # spawned already down (late joiner)
 	if is_multiplayer_authority():
 		# The owner places itself: spawn-time position from the host is not applied to owner-synced nodes.
 		global_position = get_tree().current_scene.arena.player_spawn_point(get_index())
@@ -263,6 +294,7 @@ func _apply_stats() -> void:
 	_crit = clampf(st.get("crit", 5.0) / 100.0, 0.0, 1.0)
 	_aspd_mult = maxf(0.2, 1.0 + st.get("aspd", 0.0) / 100.0)
 	_armor = st.get("armor", 0.0)
+	has_feather = Progress.has_revive_relic()
 
 
 func _ui_open() -> bool:
@@ -270,8 +302,17 @@ func _ui_open() -> bool:
 	return main != null and main.get("ui_open") == true
 
 
+## Dead, downed or a skeleton (true on every peer: the owner's flag, or the replicated state elsewhere).
 func is_dead() -> bool:
-	return _dead
+	return _dead or down_state != Down.UP or hp <= 0
+
+
+func is_downed() -> bool:
+	return down_state == Down.DOWNED
+
+
+func is_skeleton() -> bool:
+	return down_state == Down.SKELETON
 
 
 ## A class's character model with every other baked-in weapon hidden (also used by the menu preview).
@@ -318,6 +359,8 @@ func _anim_speed(a: StringName) -> float:
 		return SWINGS[Swing.BARB_CHOP].speed
 	if a == &"2H_Ranged_Shoot":
 		return SHOOT_ANIM_SPEED
+	if a == &"Lie_StandUp":
+		return STANDUP_SPEED
 	return 1.0
 
 
@@ -329,7 +372,9 @@ func _local_control(delta: float) -> void:
 	_dodge_cd -= delta
 	_ability_cd -= delta
 	_lock_t -= delta
+	_invuln_t -= delta
 	if _dead:
+		_tick_down(delta)
 		return
 	mana = minf(max_mana, mana + MANA_REGEN * delta)
 	var dir := _input_direction()
@@ -844,7 +889,7 @@ func _face(dir: Vector3) -> void:
 func receive_damage(amount: int, from_pos: Vector3, attacker: String = "") -> void:
 	if multiplayer.get_remote_sender_id() != 1:
 		return
-	if not is_multiplayer_authority() or _dead or _dodge_t > 0.0 or _dash_t > 0.0:
+	if not is_multiplayer_authority() or _dead or _dodge_t > 0.0 or _dash_t > 0.0 or _invuln_t > 0.0:
 		return
 	var to_attacker := from_pos - global_position
 	to_attacker.y = 0.0
@@ -878,6 +923,7 @@ func receive_damage(amount: int, from_pos: Vector3, attacker: String = "") -> vo
 		_lock_t = HIT_STUN
 
 
+## Out of HP. Campaign levels: knocked down (revivable, see revive.gd). Practice room: respawn after 3 s.
 func _die() -> void:
 	_dead = true
 	_cancel_charge()
@@ -886,9 +932,13 @@ func _die() -> void:
 	if _dash_t > 0.0:
 		_end_dash()
 	_blocking = false
+	_dodge_t = 0.0
 	fx_state = Fx.NONE
 	velocity = Vector3.ZERO
 	anim_name = &"Death_A"
+	if _in_level():
+		_go_down()
+		return
 	await get_tree().create_timer(RESPAWN_TIME).timeout
 	if not is_inside_tree():
 		return
@@ -897,3 +947,164 @@ func _die() -> void:
 	global_position = spawn_point
 	_dead = false
 	anim_name = &"Idle"
+
+
+func _in_level() -> bool:
+	var main := get_tree().current_scene
+	return main != null and main.get("arena") != null and main.arena.is_level()
+
+
+func _revive_system() -> Node:
+	var main := get_tree().current_scene
+	return main.get("revive") if main != null else null
+
+
+# ---------------------------------------------------------------- downed / revive (owner)
+
+func _go_down() -> void:
+	var rv := _revive_system()
+	_down_t = rv.revive_window if rv != null else REVIVE.REVIVE_WINDOW
+	down_left = ceili(_down_t)
+	down_state = Down.DOWNED
+
+
+## Owner, every frame while dead: the downed countdown; at 0 the body turns into a skeleton.
+func _tick_down(delta: float) -> void:
+	velocity = Vector3.ZERO
+	if down_state != Down.DOWNED:
+		return
+	_down_t -= delta
+	down_left = maxi(0, ceili(_down_t))
+	if _down_t <= 0.0:
+		down_state = Down.SKELETON
+
+
+## Host -> owner: get up with hp_frac of max HP (teammate, shrine or Phoenix Feather). If `move`, stand at `at`
+## (next to a shrine altar). The host has already validated the revive (revive.gd).
+@rpc("any_peer", "call_local", "reliable")
+func stand_up(hp_frac: float, move: bool, at: Vector3) -> void:
+	if multiplayer.get_remote_sender_id() != 1 or not is_multiplayer_authority():
+		return
+	revive_self(hp_frac, move, at)
+
+
+## Owner: get up now (stand_up, or a Phoenix Feather raising yourself).
+func revive_self(hp_frac: float, move := false, at := Vector3.ZERO) -> void:
+	if not _dead or down_state == Down.UP:
+		return
+	if move:
+		global_position = at
+	hp = clampi(roundi(max_hp * hp_frac), 1, max_hp)
+	_dead = false
+	down_state = Down.UP
+	down_left = 0
+	_invuln_t = REVIVE_INVULN
+	_lock_t = 2.33 / STANDUP_SPEED
+	anim_name = &"Lie_StandUp"
+
+
+func is_invulnerable() -> bool:
+	return _invuln_t > 0.0
+
+
+# ---------------------------------------------------------------- downed / skeleton visuals (every peer)
+
+func _build_down_marker() -> void:
+	_down_tag = Label3D.new()
+	_down_tag.name = "DownTag"
+	_down_tag.position = Vector3(0, 2.3, 0)
+	_down_tag.pixel_size = 0.01
+	_down_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_down_tag.no_depth_test = true
+	_down_tag.font_size = 44
+	_down_tag.outline_size = 12
+	_down_tag.modulate = DOWN_COLOR
+	_down_tag.visible = false
+	add_child(_down_tag)
+	_down_ring = _floor_ring(REVIVE.REVIVE_RANGE, 0.08, Color(DOWN_COLOR, 0.75))
+	_down_ring.name = "DownRing"
+	add_child(_down_ring)
+	_revive_disc = MeshInstance3D.new()
+	var disc := CylinderMesh.new()
+	disc.top_radius = 1.0
+	disc.bottom_radius = 1.0
+	disc.height = 0.02
+	disc.radial_segments = 32
+	_revive_disc.mesh = disc
+	_revive_disc.material_override = _flat_material(Color(1.0, 0.85, 0.35, 0.35))
+	_revive_disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_revive_disc.position = Vector3(0, 0.04, 0)
+	_revive_disc.visible = false
+	add_child(_revive_disc)
+
+
+func _floor_ring(radius: float, width: float, color: Color) -> MeshInstance3D:
+	var m := MeshInstance3D.new()
+	var t := TorusMesh.new()
+	t.inner_radius = radius - width
+	t.outer_radius = radius
+	t.rings = 48
+	t.ring_segments = 6
+	m.mesh = t
+	m.scale = Vector3(1, 0.15, 1)
+	m.position = Vector3(0, 0.05, 0)
+	m.material_override = _flat_material(color)
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.visible = false
+	return m
+
+
+func _flat_material(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = color
+	return mat
+
+
+## Shows the current down_state: marker and ring while downed, the skeleton model once the window ran out.
+## puff: a small burst when the state changes live (not when a late joiner spawns the node).
+func _apply_down_visual(puff: bool) -> void:
+	var down := down_state != Down.UP
+	collision_layer = 0 if down else 2  # bodies on the floor don't block hallways
+	_down_tag.visible = down
+	_down_ring.visible = down_state == Down.DOWNED
+	if down_state != Down.DOWNED:
+		_revive_disc.visible = false
+	var skeleton := down_state == Down.SKELETON
+	if skeleton and _bones == null:
+		_bones = (load(SKELETON_MODEL) as PackedScene).instantiate()
+		_bones.name = "Bones"
+		add_child(_bones)
+		var ap: AnimationPlayer = _bones.find_child("AnimationPlayer", true, false)
+		if ap and ap.has_animation(SKELETON_POSE):
+			ap.play(SKELETON_POSE)
+		if puff:
+			FX.burst(self, Vector3(0, 0.5, 0), Color(0.75, 0.75, 0.7, 0.8), 2.2, 0.6)
+	elif not skeleton and _bones != null:
+		_bones.queue_free()
+		_bones = null
+	$Visual.visible = not skeleton
+	if puff and down_state == Down.UP:
+		FX.burst(self, Vector3(0, 1.0, 0), Color(1.0, 0.9, 0.5, 0.8), 2.0, 0.5)
+		_played = &""  # replay the stand-up animation on this peer
+	_update_down_tag()
+
+
+func _update_down_tag() -> void:
+	if _down_tag == null:
+		return
+	if down_state == Down.SKELETON:
+		_down_tag.text = "Skeleton"
+		_down_tag.modulate = BONES_COLOR
+	else:
+		_down_tag.text = "DOWNED  %d:%02d" % [down_left / 60, down_left % 60]
+		_down_tag.modulate = DOWN_COLOR
+
+
+## Reviver's peer: fill the ring while E is held (0..1); < 0 hides it.
+func set_revive_progress(f: float) -> void:
+	_revive_disc.visible = f >= 0.0 and down_state == Down.DOWNED
+	if _revive_disc.visible:
+		var r := REVIVE.REVIVE_RANGE * clampf(f, 0.05, 1.0)
+		_revive_disc.scale = Vector3(r, 1.0, r)

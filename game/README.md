@@ -14,12 +14,18 @@ Godot **4.7** (standard build, GDScript). Open `game/project.godot` in the Godot
 - In the practice room the host presses **Esc** (or "Back to lobby") to bring everyone back to the tavern. Friends who join mid-session drop straight into the current room.
 - **Campaign** (`world_map.gd`, `world_map_ui.gd`, `level_gen.gd`, `arena.gd` `build_level`, campaign section of `main.gd`):
   - **Kingdom map** full screen for everyone: 3 regions, sites rolled from the run seed. Hover/click a site for info (combat sites show areas, ~minutes and area names). The **host** clicks a site with a bright pulsing ring and presses **Travel**; guests see "The host picks the next site". The host can abandon the run.
-  - **Combat sites** (Level, Mini boss, Mystery, Final boss) build a level: rooms joined by hallways. Enemies wake when someone first walks into a room. Boss rooms start with a **Skeleton Champion** (big, 500 HP). The **Checkpoint** room moves everyone's respawn there. Loot / secret / shrine rooms give party XP.
+  - **Combat sites** (Level, Mini boss, Mystery, Final boss) build a level: rooms joined by hallways. Rooms are **dark** until someone walks in: then the room's torches and candles light up one after another and its enemies rise (each player carries a dim lantern for the hallways). A room's reward comes only when **every enemy it spawned is dead** (loot/secret room: a chest; boss room: a boss chest and the exit; exit room: the exit). Boss rooms start with a **Skeleton Champion** (big, 500 HP). The **Checkpoint** room still moves the (practice-style) respawn point.
+  - **Minimap** (top-right, `minimap.gd`): unexplored floor greyed out, explored parchment, rooms still fighting orange, cleared rooms pale, players as dots, open exit, unclaimed chests, sealed rooms outlined red. **M** toggles a big map.
+  - **Challenge rooms** (the big rubble rooms, role `challenge`, `challenge.gd`): walking in **seals the doorways** with gates; players inside at that moment are the challengers, anyone outside stays out. Waves: 3 + region (max 5), each ~25% bigger, scaled by the number of challengers; elite chance 8% + 5% per region + 1.5% per site visited (max 50%). After the last wave the gates open and a **per-player chest** appears: each challenger picks their own card. If every challenger is down for 3 s the challenge fails (gates open, no chest).
+  - **Elites** (`enemy.gd` `elite` bitmask): random buffs, each with its own glow ring and light: health ×2.2 (green), damage ×1.6 (red), reach ×1.45 (purple), speed ×1.45 (cyan); later regions can roll two. "Elite" label, ×2.5 XP, 3% chance to drop a one-time elite chest (2% of its relic cards are Mythical). From region 2 on, 5% of normal-room enemies are elites too.
+  - **Chests** (`loot.gd`, cards and relics in `rewards.gd`): **E** to open. Outside challenge rooms a chest is one-time: the first player to open it picks 1 of 3 cards and it's done. Cards: gold, XP, stat cards (fixed picks like LoL Arena augments, ranks I-III) or relics. Click a card or press 1/2/3. Gold, relics and stat cards show bottom-right.
+  - **Relics:** Common (gray) 5, Rare (blue) 5, Unique (purple) 3, Mythical (red) 3, Legendary (gold) 1, see `RELICS` in `rewards.gd`. Mythical only from mini boss and elite chests, Legendary only from the final boss and hidden boss chests.
+  - **Downed, not dead** (`revive.gd`, `player.gd` `down_state`): at 0 HP in a level you are knocked down for **120 s**. A teammate **holds E** next to you for 3 s to revive you (35% HP, 1.5 s invulnerable). After 120 s the body turns into a **skeleton**: it comes back when the level ends, at a **revive shrine** room (a living player at the altar presses E and pays 40% of their max HP and 50% of their max mana; the fallen player gets up at 50% HP), or with the **Phoenix Feather** relic (E on a skeleton, **F** on a downed teammate; also saves you automatically if the whole party is down). If everyone is down for 3 s the party retreats to the map (site not cleared). The practice room keeps the 3 s respawn.
   - **Exit:** glowing ring in the last room (opens on arrival, or when the boss room is cleared on boss levels). The host presses **E** on it; guests see a waiting prompt. Mystery sites are dead ends: the party continues from where it came.
   - **Retreat:** host presses **Esc** (or the button) in a level: back to the map, site not cleared, can be picked again.
   - **Non-combat sites** (placeholders): supply cache +40 XP × region, camp +30 XP × region, merchant and event show a message only.
   - Clearing the final boss at Castle Valdren retakes the kingdom and returns everyone to the tavern. Late joiners land on the map or in the current level.
-- Controls: **E** interact · **WASD** move · **Left click / J** attack (aims at the mouse, hold to repeat) · **Right click / K** class ability · **Space / Shift** dodge (invulnerable while rolling) · **Tab** stat graph.
+- Controls: **E** interact · **WASD** move · **Left click / J** attack (aims at the mouse, hold to repeat) · **Right click / K** class ability · **Space / Shift** dodge (invulnerable while rolling) · **Tab** stat graph · **M** big map (levels) · **F** Phoenix Feather on a downed teammate.
 - **Mana:** blue bar under HP. Base 100 plus mana from the stat graph, regenerates 7/s. The line under the bars shows your ability, its cost and cooldown.
 - **Classes** (numbers in `player.gd`):
   - **Knight:** sword slash. Right click (hold) **blocks**, only the Knight can: front half, stops 80% of the damage, costs 4 mana per blocked hit (with no mana the guard breaks), slows you to 40%. **Parry:** raise the block at most 0.5 s before a hit lands: no damage, that one enemy flashes white and is stunned for 5 s (circling stars). One parry per raise.
@@ -66,9 +72,17 @@ scripts/iso_camera.gd  orthographic 45-degree follow camera
 scripts/combat_fx.gd   hitbox zone meshes, white hit flash, bursts, stun stars
 scripts/projectile.gd  arrows and missiles (host checks hits)
 scripts/spin.gd        spins the stun stars
-tools/                 test scripts: measure.gd (swing angles), class_test.gd, guest_test.gd, shots.gd, campaign_test.gd, guest_level_test.gd
+tools/                 test scripts: measure.gd (swing angles), class_test.gd, guest_test.gd, shots.gd, campaign_test.gd, guest_level_test.gd,
+                       rooms_test.gd, challenge_test.gd, loot_test.gd, revive_test.gd, feature_shots.gd
+scripts/rooms.gd       level rooms: triggers, per-room enemies and rewards, lights, darkness, lanterns, explored tiles
+scripts/minimap.gd     minimap (top-right, M for the big map)
+scripts/challenge.gd   challenge rooms: gates, waves, elite rolls, per-player chest
+scripts/loot.gd        chests, card offers, relic effects, gold/relic HUD
+scripts/reward_ui.gd   the 3-card picker
+scripts/rewards.gd     card types, stat cards, relics, chest sources and odds
+scripts/revive.gd      downed players, hold-E revive, skeletons, revive shrines, Phoenix Feather, party wipe
 scripts/health_bar.gd  enemy HP bar (shows on damage, fades after 2 s)
-scripts/progress.gd    autoload: local level, XP, origin, allocated graph nodes, stat totals
+scripts/progress.gd    autoload: local level, XP, origin, allocated graph nodes, gold, stat cards, relics, stat totals
 scripts/stat_graph.gd  stat graph data + layout (70 nodes, ported from prototypes/stat-graph)
 scripts/stat_graph_ui.gd  Tab screen: drawn graph, origin, totals
 scripts/character_preview.gd  main menu 3D character preview
@@ -105,3 +119,10 @@ Headless runs on Godot 4.7.2: project imports with no errors; host + client conn
 Classes (2026-12-09): `tools/class_test.gd` checks each class's attack and ability on the host (damage dealt, mana spent, parry stun 5 s, normal block 80%, dash i-frames, early-release fizzle); `tools/guest_test.gd` repeats the attacks from a joined client (arrows, missiles, dash, combo all land through the host). Run them with `godot --headless -s res://tools/class_test.gd -- --class=N` (0 Knight … 4 Archer).
 
 Campaign (2026-12-09): `tools/campaign_test.gd` checks 200 maps (final boss and every site reachable, same seed gives the same map), 40 levels (every room reachable, ~20–27 ms per build), an enemy walking around walls to a player, retreat, and a full run from the start to the final boss. `tools/guest_level_test.gd` joins a host in a level (`godot --headless -- --host --level`) and wakes and hits enemies from the guest. Run with `godot --headless -s res://tools/campaign_test.gd`. The class tests and the practice guest test still pass.
+
+Challenge rooms, relics, revive (2026-12-09): every test takes `-- --port=N` (net.gd) so several can run at once.
+- `tools/rooms_test.gd` (53 checks; `--guest` mode joins a `--host --level` host): rooms start dark, light up on entry, clear only when their enemies die, exit opens only after the exit room is cleared, explored tiles, minimap, late-join sync.
+- `tools/challenge_test.gd` (38 checks; `--serve` + `--guest`): gates and collision, participants, leash, waves per region, forced elites and their stats/glow, completion, failure, retreat, guest sees gates and elites.
+- `tools/loot_test.gd` (58 checks; `--serve` + `--guest` 24 checks): odds per source (no Legendary outside boss chests, Mythical only miniboss/elite), one-time and per-player chests, refusals, room chests, relic effects, HUD.
+- `tools/revive_test.gd` (53 checks, starts its own guest): downed, enemies ignore downed players, hold-E revive, skeleton, shrine costs, feather, wipe -> map, practice respawn. `-- --revive-window=N` shortens the 120 s window.
+- `tools/feature_shots.gd` renders the sealed challenge room with elites, the reward chest and a downed player (xvfb + lavapipe).

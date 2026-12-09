@@ -28,6 +28,9 @@ properties/5/replication_mode = 2
 properties/6/path = NodePath(".:stunned")
 properties/6/spawn = true
 properties/6/replication_mode = 2
+properties/7/path = NodePath(".:elite")
+properties/7/spawn = true
+properties/7/replication_mode = 0
 
 [node name="Enemy" type="CharacterBody3D"]
 collision_layer = 4

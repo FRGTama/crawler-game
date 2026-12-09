@@ -1,7 +1,7 @@
 extends RefCounted
 ## Level layout generator (port of prototypes/world-map-canvas/Level.dc.html `gen()`, docs/05-level-design.md).
 ## A level is a chain of chunks on a 7x7 grid: a self-avoiding main path biased forward (east),
-## plus 1-2 side branches. arena.gd builds the 3D rooms from this layout.
+## plus 1-2 side branches. Big rubble rooms are "challenge" rooms (sealed mob waves, challenge.gd). arena.gd builds the 3D rooms from this layout.
 ## Same seed -> same layout on every peer.
 
 enum Kind { LEVEL, MINI_BOSS, MYSTERY, FINAL_BOSS }
@@ -15,30 +15,31 @@ const REGION_MULT := [1.0, 1.3, 1.6]
 ## Threat base per chunk role (docs/05). THREAT_SCALE turns it into enemy points (minion 2, rogue 3,
 ## warrior 4, champion 12); tune here if fights feel too thin or too crowded.
 const THREAT_BASE := {
-	"entry": 0, "checkpoint": 0, "corridor": 2, "ambush": 4, "arena": 6, "open": 5, "loot": 2, "secret": 3,
-	"exit": 1, "boss": 12, "shrine": 0, "hiddenboss": 14, "finalboss": 20,
+	"entry": 0, "checkpoint": 0, "corridor": 2, "ambush": 4, "arena": 6, "challenge": 5, "loot": 2, "secret": 3,
+	"exit": 1, "boss": 12, "shrine": 0, "reviveshrine": 0, "hiddenboss": 14, "finalboss": 20,
 }
 const THREAT_SCALE := 2.0
+const REVIVE_SHRINE_CHANCE := 0.5  # a level's second side room is a revive shrine instead of a secret room
 const BOSS_ROLES := ["boss", "hiddenboss", "finalboss"]
 
 ## Chunk names per region (docs/05).
 const LIBRARY := [
 	{"entry": ["Ash road camp"], "corridor": ["Ash road", "Charred hedgerow", "Sunken lane"],
 		"ambush": ["Collapsed barn", "Burned orchard"], "arena": ["Ruined watchtower yard", "Mill square"],
-		"open": ["Wheat field battlefield", "Burned pasture"], "checkpoint": ["Wayside shrine"],
+		"challenge": ["Wheat field battlefield", "Burned pasture"], "checkpoint": ["Wayside shrine"],
 		"loot": ["Abandoned granary"], "secret": ["Smuggler cellar"], "exit": ["March gate"],
 		"boss": ["Fort courtyard"], "shrine": ["Ember shrine"], "hiddenboss": ["Collapsed mine shaft"],
-		"finalboss": ["Fort keep"]},
+		"finalboss": ["Fort keep"], "reviveshrine": ["Ember well"]},
 	{"entry": ["Ferry landing"], "corridor": ["Bog causeway", "Reed maze", "Plank walk"],
 		"ambush": ["Fisher huts", "Drowned grove"], "arena": ["Flooded mill floor", "Chapel yard"],
-		"open": ["Mire clearing", "Tidal flats"], "checkpoint": ["Lantern buoy"], "loot": ["Sunken cart"],
+		"challenge": ["Mire clearing", "Tidal flats"], "checkpoint": ["Lantern buoy"], "loot": ["Sunken cart"],
 		"secret": ["Eel grotto"], "exit": ["Sluice gate"], "boss": ["Keep cistern"], "shrine": ["Drowned saint"],
-		"hiddenboss": ["Abbey undercroft"], "finalboss": ["Saltmere hall"]},
+		"hiddenboss": ["Abbey undercroft"], "finalboss": ["Saltmere hall"], "reviveshrine": ["Saint's spring"]},
 	{"entry": ["Kingsroad camp"], "corridor": ["Burned street", "Crypt hall", "Barracks row"],
 		"ambush": ["Tannery alleys", "Collapsed bridge"], "arena": ["Cathedral nave", "Gatehouse yard"],
-		"open": ["Market square", "Parade ground"], "checkpoint": ["Loyalist safehouse"],
+		"challenge": ["Market square", "Parade ground"], "checkpoint": ["Loyalist safehouse"],
 		"loot": ["Royal armoury"], "secret": ["Bell tower"], "exit": ["Inner gate"], "boss": ["Herald's court"],
-		"shrine": ["Fallen king's altar"], "hiddenboss": ["Ossuary"], "finalboss": ["Throne room"]},
+		"shrine": ["Fallen king's altar"], "hiddenboss": ["Ossuary"], "finalboss": ["Throne room"], "reviveshrine": ["Chapel of mending"]},
 ]
 
 
@@ -94,8 +95,8 @@ static func generate(seed_value: int, kind: int, region: int) -> Dictionary:
 		if c.role != "":
 			prev = c.role
 			continue
-		var pool := [["corridor", 40], ["ambush", 30], ["arena", 30], ["open", 18]].filter(func(r: Array) -> bool:
-			return r[0] != prev and not (r[0] == "arena" and prev == "open") and not (r[0] == "open" and prev == "arena"))
+		var pool := [["corridor", 40], ["ambush", 30], ["arena", 30], ["challenge", 18]].filter(func(r: Array) -> bool:
+			return r[0] != prev and not (r[0] == "arena" and prev == "challenge") and not (r[0] == "challenge" and prev == "arena"))
 		var total := 0
 		for r in pool:
 			total += r[1]
@@ -109,12 +110,14 @@ static func generate(seed_value: int, kind: int, region: int) -> Dictionary:
 		c.role = role
 		prev = role
 	if mains.size() > 3 and not mains.any(func(c: Dictionary) -> bool: return c.role == "arena"):
-		var cand := mains.filter(func(c: Dictionary) -> bool: return c.role in ["corridor", "ambush", "open"])
+		var cand := mains.filter(func(c: Dictionary) -> bool: return c.role in ["corridor", "ambush", "challenge"])
 		if not cand.is_empty():
 			cand[rng.randi() % cand.size()].role = "arena"
+	# Side rooms: the first is a loot room; a second is a secret room or a revive shrine (teammates trade
+	# their own HP and mana to raise a fallen player, see revive.gd).
 	for c in chunks:
 		if not c.main:
-			c.role = "loot" if c.index == 0 else "secret"
+			c.role = "loot" if c.index == 0 else ("reviveshrine" if rng.randf() < REVIVE_SHRINE_CHANCE else "secret")
 	var lib: Dictionary = LIBRARY[region]
 	for c in chunks:
 		var names: Array = lib[c.role]

@@ -1,6 +1,8 @@
 extends CharacterBody3D
 ## Skeleton enemy. The host runs the AI; other peers only show the replicated state.
 ## Attacks show their real hitbox as a red zone at the moment of impact (nothing during the wind-up).
+## Elites (non-champion skeletons with `elite` buff bits, rolled by challenge.gd) are bigger, glow in one
+## colour per buff (ring + light on every peer), show "Elite" over the health bar and give more XP.
 
 const FX := preload("res://scripts/combat_fx.gd")
 const HEALTH_BAR := preload("res://scripts/health_bar.gd")
@@ -27,13 +29,43 @@ const HIT_STUN := 0.35
 const LOOPING := [&"Idle", &"Running_A", &"Walking_A"]
 const STUN_ANIM := &"Skeleton_Inactive_Standing_Pose"  # slumped while stunned by a Knight's parry
 
+## Elite buffs: bits of `elite`. Champions never become elites.
+const ELITE_HEALTH := 1
+const ELITE_DAMAGE := 2
+const ELITE_REACH := 4
+const ELITE_SPEED := 8
+const ELITE_BUFFS := [ELITE_HEALTH, ELITE_DAMAGE, ELITE_REACH, ELITE_SPEED]
+const ELITE_COLORS := {  # glow colour per buff (ring, light, label)
+	ELITE_HEALTH: Color(0.3, 1.0, 0.35), ELITE_DAMAGE: Color(1.0, 0.22, 0.15),
+	ELITE_REACH: Color(0.72, 0.35, 1.0), ELITE_SPEED: Color(0.25, 0.9, 1.0),
+}
+const ELITE_NAMES := {ELITE_HEALTH: "Health", ELITE_DAMAGE: "Damage", ELITE_REACH: "Reach", ELITE_SPEED: "Speed"}
+const ELITE_HP_MULT := 2.2
+const ELITE_DAMAGE_MULT := 1.6
+const ELITE_REACH_MULT := 1.45     # attack reach (red zone) and engage range
+const ELITE_SPEED_MULT := 1.45     # move speed
+const ELITE_COOLDOWN_MULT := 0.65  # attack cooldown with the speed buff
+const ELITE_SCALE := 1.15          # model size
+const ELITE_XP_MULT := 2.5
+const ELITE_LIGHT_ENERGY := 2.2
+const ELITE_LIGHT_RANGE := 4.5
+
 # Replicated (see Sync node in enemy.tscn).
 var kind: int = 0:
 	set(value):
 		kind = value
-		max_hp = KINDS[value][1]
+		max_hp = _max_hp_for(value, elite)
 		if is_node_ready():
 			_build_model()
+			_build_elite()
+## Replicated at spawn (like kind): elite buff bits (ELITE_*), 0 = normal. Set it in spawn_enemy's setup.
+var elite: int = 0:
+	set(value):
+		elite = value
+		max_hp = _max_hp_for(kind, value)
+		if is_node_ready():
+			_build_model()
+			_build_elite()
 var max_hp: int = 40
 var hp: int = 40:
 	set(value):
@@ -67,20 +99,64 @@ var _stars: Node3D
 var damage_by := {}  # host only: peer id -> damage dealt, for damage-weighted XP
 var _waypoint := Vector3.ZERO  # host, campaign levels: next point on the path to the target
 var _repath_t := 0.0
+var leash_room := -1  # host: challenge room this enemy belongs to (only targets players inside it while sealed)
+var _elite_fx: Node3D  # rings + lights, one per buff
+var _elite_lights: Array[OmniLight3D] = []
+var _elite_label: Label3D
+var _glow_t := 0.0
 
 
 static func cost(k: int) -> int:
 	return KINDS[k][4]
 
 
+static func _max_hp_for(k: int, buffs: int) -> int:
+	var base: int = KINDS[k][1]
+	if k != CHAMPION and buffs & ELITE_HEALTH:
+		return int(round(base * ELITE_HP_MULT))
+	return base
+
+
+## Elite buff bits in effect (champions ignore them).
+func buffs() -> int:
+	return 0 if kind == CHAMPION else elite
+
+
+func is_elite() -> bool:
+	return buffs() != 0
+
+
+func attack_reach() -> float:
+	return ATTACK_REACH * (ELITE_REACH_MULT if buffs() & ELITE_REACH else 1.0)
+
+
+func engage_range() -> float:
+	return ENGAGE_RANGE * (ELITE_REACH_MULT if buffs() & ELITE_REACH else 1.0)
+
+
+func move_speed() -> float:
+	return float(KINDS[kind][2]) * (ELITE_SPEED_MULT if buffs() & ELITE_SPEED else 1.0)
+
+
+func attack_damage() -> int:
+	return int(round(KINDS[kind][3] * (ELITE_DAMAGE_MULT if buffs() & ELITE_DAMAGE else 1.0)))
+
+
+func attack_cooldown() -> float:
+	return ATTACK_COOLDOWN * (ELITE_COOLDOWN_MULT if buffs() & ELITE_SPEED else 1.0)
+
+
+func xp_reward() -> int:
+	return int(round(XP_REWARD[kind] * (ELITE_XP_MULT if is_elite() else 1.0)))
+
+
 func _ready() -> void:
 	_build_model()
 	_health_bar = HEALTH_BAR.new()
-	_health_bar.position = Vector3(0, 2.7 * (CHAMPION_SCALE if kind == CHAMPION else 1.0), 0)
 	add_child(_health_bar)
-	_zone = FX.make_zone(self, ATTACK_REACH, ATTACK_MIN_DOT, ATTACK_INNER, Color(0.95, 0.15, 0.1, 0.0))
 	_stars = FX.make_stars(self, Vector3(0, 2.35, 0))
-	max_hp = KINDS[kind][1]
+	_build_elite()
+	max_hp = _max_hp_for(kind, elite)
 	if multiplayer.is_server():
 		hp = max_hp
 
@@ -96,6 +172,8 @@ func _build_model() -> void:
 	_model = scene.instantiate()
 	if kind == CHAMPION:
 		_model.scale = Vector3.ONE * CHAMPION_SCALE
+	elif is_elite():
+		_model.scale = Vector3.ONE * ELITE_SCALE
 	$Visual.add_child(_model)
 	_played = &""
 	_anim = _model.find_child("AnimationPlayer", true, false)
@@ -103,6 +181,80 @@ func _build_model() -> void:
 		for loop_name: StringName in LOOPING:
 			if _anim.has_animation(loop_name):
 				_anim.get_animation(loop_name).loop_mode = Animation.LOOP_LINEAR
+
+
+## Health bar height, the red zone (its size follows the reach buff) and the elite glow: one ground ring
+## and one coloured light per buff, plus an "Elite" label over the health bar. Runs on every peer.
+func _build_elite() -> void:
+	var scale_y := CHAMPION_SCALE if kind == CHAMPION else (ELITE_SCALE if is_elite() else 1.0)
+	if _health_bar:
+		_health_bar.position = Vector3(0, 2.7 * scale_y, 0)
+	if _zone:
+		if _zone_tween and _zone_tween.is_valid():
+			_zone_tween.kill()
+		_zone.queue_free()
+	_zone = FX.make_zone(self, attack_reach(), ATTACK_MIN_DOT, ATTACK_INNER, Color(0.95, 0.15, 0.1, 0.0))
+	if _elite_fx:
+		_elite_fx.queue_free()
+		_elite_fx = null
+	_elite_lights.clear()
+	_elite_label = null
+	if not is_elite():
+		return
+	_elite_fx = Node3D.new()
+	_elite_fx.name = "EliteFx"
+	add_child(_elite_fx)
+	var colors: Array[Color] = []
+	for b: int in ELITE_BUFFS:
+		if buffs() & b:
+			colors.append(ELITE_COLORS[b])
+	for k in colors.size():
+		var col := colors[k]
+		var ring := MeshInstance3D.new()
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.72 + 0.26 * k
+		torus.outer_radius = torus.inner_radius + 0.1
+		torus.rings = 32
+		ring.mesh = torus
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = col
+		mat.emission_enabled = true
+		mat.emission = col
+		mat.emission_energy_multiplier = 2.0
+		ring.material_override = mat
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ring.position.y = 0.06 + 0.02 * k
+		_elite_fx.add_child(ring)
+		var light := OmniLight3D.new()
+		light.light_color = col
+		light.light_energy = ELITE_LIGHT_ENERGY
+		light.omni_range = ELITE_LIGHT_RANGE
+		light.shadow_enabled = false
+		var side := 0.0 if colors.size() == 1 else (-0.45 if k == 0 else 0.45)
+		light.position = Vector3(side, 1.3 * scale_y, 0.0)
+		_elite_fx.add_child(light)
+		_elite_lights.append(light)
+	_elite_label = Label3D.new()
+	_elite_label.text = "Elite"
+	_elite_label.font_size = 40
+	_elite_label.pixel_size = 0.01
+	_elite_label.outline_size = 10
+	_elite_label.modulate = colors[0]
+	_elite_label.outline_modulate = colors[colors.size() - 1].darkened(0.75)
+	_elite_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_elite_label.no_depth_test = true
+	_elite_label.render_priority = 4
+	_elite_label.position = Vector3(0, 2.7 * scale_y + 0.32, 0)
+	_elite_fx.add_child(_elite_label)
+
+
+func _process(delta: float) -> void:
+	if _elite_lights.is_empty():
+		return
+	_glow_t += delta
+	for k in _elite_lights.size():  # slow pulse, offset per buff
+		_elite_lights[k].light_energy = ELITE_LIGHT_ENERGY * (0.75 + 0.25 * sin(_glow_t * 3.0 + k * PI))
 
 
 func _physics_process(delta: float) -> void:
@@ -154,14 +306,14 @@ func _think(delta: float) -> void:
 		return
 	var arena: Node = get_tree().current_scene.get("arena")
 	var in_level: bool = arena != null and arena.is_level()
-	var target := _nearest_player(AGGRO_RANGE if in_level else INF)
+	var target := _nearest_player(AGGRO_RANGE if in_level else INF, arena if in_level else null)
 	if target == null:
 		anim_name = &"Idle"
 		return
 	var to: Vector3 = target.global_position - global_position
 	to.y = 0.0
 	rotation.y = atan2(to.x, to.z)
-	if to.length() > ENGAGE_RANGE:
+	if to.length() > engage_range():
 		var goal := target.global_position
 		if in_level:
 			# Walls between rooms: follow the tile path, refreshed a few times a second.
@@ -174,7 +326,7 @@ func _think(delta: float) -> void:
 		move.y = 0.0
 		if move.length() > 0.05:
 			rotation.y = atan2(move.x, move.z)
-		velocity = move.normalized() * float(KINDS[kind][2])
+		velocity = move.normalized() * move_speed()
 		anim_name = &"Running_A"
 		move_and_slide()
 		position.y = 0.0
@@ -185,7 +337,7 @@ func _think(delta: float) -> void:
 
 
 func _attack() -> void:
-	_attack_cd = ATTACK_COOLDOWN
+	_attack_cd = attack_cooldown()
 	_lock_t = 0.7
 	anim_name = KINDS[kind][5]
 	attack_seq += 1  # replicated: shows the telegraph and swing on every peer
@@ -193,21 +345,29 @@ func _attack() -> void:
 	if _dying or stunned or not is_inside_tree():
 		return
 	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+	var reach := attack_reach()
 	for p in get_tree().get_nodes_in_group("players"):
 		if p.hp <= 0:
 			continue
 		var d: Vector3 = p.global_position - global_position
 		d.y = 0.0
 		var dist := d.length()
-		if dist <= ATTACK_REACH and (dist < ATTACK_INNER or forward.dot(d / dist) >= ATTACK_MIN_DOT):
-			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]), global_position, String(name))
+		if dist <= reach and (dist < ATTACK_INNER or forward.dot(d / dist) >= ATTACK_MIN_DOT):
+			p.receive_damage.rpc_id(p.name.to_int(), attack_damage(), global_position, String(name))
 
 
-func _nearest_player(max_dist := INF) -> Node3D:
+## Leash: while this enemy's challenge room is sealed it only targets players inside that room.
+func _nearest_player(max_dist := INF, arena: Node = null) -> Node3D:
 	var best: Node3D = null
 	var best_d := max_dist * max_dist
+	var leashed := false
+	if leash_room >= 0 and arena != null:
+		var ch = get_tree().current_scene.get("challenge")
+		leashed = ch != null and ch.is_sealed(leash_room)
 	for p in get_tree().get_nodes_in_group("players"):
 		if p.hp <= 0:
+			continue
+		if leashed and arena.room_at(p.global_position) != leash_room:
 			continue
 		var d: float = global_position.distance_squared_to(p.global_position)
 		if d < best_d:
@@ -227,7 +387,10 @@ func apply_damage(amount: int, attacker: int = 0) -> void:
 	if hp == 0:
 		_dying = true
 		stunned = false
-		get_tree().current_scene.award_xp(XP_REWARD[kind], damage_by)
+		var main := get_tree().current_scene
+		if main.has_method("on_enemy_died"):
+			main.on_enemy_died(self)
+		main.award_xp(xp_reward(), damage_by)
 		anim_name = &"Death_A"
 		$CollisionShape3D.set_deferred("disabled", true)
 		await get_tree().create_timer(1.6).timeout

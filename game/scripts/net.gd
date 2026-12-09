@@ -5,7 +5,8 @@ extends Node
 signal status_changed(text: String)
 signal session_started
 
-const PORT := 7777
+const DEFAULT_PORT := 7777
+var PORT := DEFAULT_PORT  # tests can pick another with `-- --port=N` so several can run at once
 const MAX_CLIENTS := 4  # host + 4 friends = 5 players
 
 var local_name := "Player"
@@ -13,6 +14,9 @@ var local_character := 0  # class index picked in the main menu (player.gd CLASS
 
 
 func _ready() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--port="):
+			PORT = int(a.get_slice("=", 1))
 	multiplayer.connected_to_server.connect(_on_connected)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)

@@ -41,6 +41,13 @@ func clear() -> void:
 	rooms.clear()
 	_astar = null
 	exit_marker = null
+	for tw: Tween in _light_tweens:
+		if tw.is_valid():
+			tw.kill()
+	_light_tweens.clear()
+	room_lights.clear()
+	_lit_rooms.clear()
+	_light_room = -1
 	mode = Mode.NONE
 
 
@@ -165,14 +172,13 @@ func _build_walls() -> void:
 		_torch(Vector3(-HALF + 0.5, 2.2, along), 90.0)
 
 
+## Wall torch (torch_mounted + a small emissive flame). In a level room it starts unlit (see light_room()).
 func _torch(pos: Vector3, rot_y: float) -> void:
 	_piece("torch_mounted", pos, rot_y)
-	var light := OmniLight3D.new()
-	light.light_color = Color(1.0, 0.62, 0.3)
-	light.light_energy = 2.2
-	light.omni_range = 9.0
-	light.position = pos + Vector3(0, 0.6, 0) + Vector3(0, 0, 0.8).rotated(Vector3.UP, deg_to_rad(rot_y))
-	add_child(light)
+	var fwd := Vector3(0, 0, 1).rotated(Vector3.UP, deg_to_rad(rot_y))
+	var flame := _flame(pos + Vector3(0, 0.8, 0) + fwd * 0.3, 1.0)
+	var light := _omni(pos + Vector3(0, 0.6, 0) + fwd * 0.8, TORCH_ENERGY, TORCH_RANGE)
+	_add_source(light, [], [flame])
 
 
 func _build_pillars() -> void:
@@ -309,7 +315,7 @@ const CELL_PITCH := 10        # tiles between chunk centres on the layout grid
 const HALL_WIDTH := 2         # hallway width in tiles (8 m: room for the party, camera sees in)
 const ROOM_SIZE := {          # role -> room size in tiles (w, h)
 	"entry": Vector2i(4, 4), "checkpoint": Vector2i(4, 4), "corridor": Vector2i(4, 4), "ambush": Vector2i(6, 6),
-	"arena": Vector2i(6, 6), "open": Vector2i(8, 8), "loot": Vector2i(4, 4), "secret": Vector2i(4, 4),
+	"arena": Vector2i(6, 6), "challenge": Vector2i(8, 8), "reviveshrine": Vector2i(4, 4), "loot": Vector2i(4, 4), "secret": Vector2i(4, 4),
 	"exit": Vector2i(4, 4), "boss": Vector2i(8, 8), "shrine": Vector2i(4, 4), "hiddenboss": Vector2i(6, 6),
 	"finalboss": Vector2i(8, 8),
 }
@@ -332,6 +338,25 @@ var exit_marker: Node3D               # glowing ring in the last chunk; visible 
 var _floor := {}                      # Vector2i tile -> chunk index (-1 = hallway)
 var _solid := {}                      # Vector2i tile -> true: blocked for enemy pathing (pillars, cover)
 var _astar: AStarGrid2D
+
+# Room lights: in a level every room's torches and candles start unlit; rooms.gd calls light_room()
+# on every peer when the party first walks in. Outside levels (tavern, practice) lights are always on.
+const TORCH_ENERGY := 2.2
+const TORCH_RANGE := 9.0
+const CANDLE_ENERGY := 1.1
+const CANDLE_RANGE := 5.0
+const BRAZIER_ENERGY := 2.6       # standing torches in challenge rooms
+const BRAZIER_RANGE := 11.0
+const BRAZIER_SCALE := 2.0
+const FILL_ENERGY := 0.55         # soft overhead light per room, comes on last
+const FLAME_COLOR := Color(1.0, 0.55, 0.18)
+const LIGHT_COLOR := Color(1.0, 0.62, 0.3)
+const LIGHT_FADE := 0.45          # s: each light's fade-in
+var room_lights := {}             # chunk index -> Array of {light, energy, off: Array[Node3D], on: Array[Node3D], last}
+var _lit_rooms := {}              # chunk index -> true once light_room() ran
+var _light_room := -1             # chunk whose fixtures are being placed (-1: lights start on)
+var _light_tweens: Array[Tween] = []
+var _flame_mat: StandardMaterial3D
 
 
 func build_level(level_layout: Dictionary, level_seed: int) -> void:
@@ -492,7 +517,7 @@ func _build_level_floor(region: int) -> void:
 		hi = Vector2i(maxi(hi.x, t.x), maxi(hi.y, t.y))
 		var chunk: int = _floor[t]
 		var piece: String = floors[_rng.randi() % floors.size()]
-		if chunk >= 0 and layout.chunks[chunk].role == "open":
+		if chunk >= 0 and layout.chunks[chunk].role == "challenge":
 			piece = "floor_dirt_large_rocky" if _rng.randf() < 0.15 else "floor_dirt_large"
 		_piece(piece, tile_pos(t), 90.0 * (_rng.randi() % 4))
 		if piece in RUBBLE_FLOORS:  # decoration only, but nothing should spawn in it
@@ -504,13 +529,13 @@ func _build_level_floor(region: int) -> void:
 
 
 ## Walls wherever floor meets empty space. North/west edges (far from the camera) get full walls,
-## south/east edges get low barriers so walls never hide the players. "open" chunks use barriers all round.
+## south/east edges get low barriers so walls never hide the players. "challenge" chunks use barriers all round.
 func _build_level_walls(region: int) -> void:
 	var walls: Array = REGION_WALLS[region]
 	var corners := {}  # vertex (tile corner) -> true if a full wall touches it
 	for t: Vector2i in _floor:
 		var chunk: int = _floor[t]
-		var open_room: bool = chunk >= 0 and layout.chunks[chunk].role == "open"
+		var open_room: bool = chunk >= 0 and layout.chunks[chunk].role == "challenge"
 		var x0 := t.x * TILE
 		var z0 := t.y * TILE
 		if not _floor.has(t + Vector2i(0, -1)):  # north
@@ -549,6 +574,7 @@ func _build_level_walls(region: int) -> void:
 ## Room contents per role. Cover and pillars never go on the room's middle cross, so the
 ## doorways (always on the centre lines) stay connected.
 func _furnish(c: Dictionary, region: int) -> void:
+	_light_room = c.id
 	var r := rooms[c.id]
 	var centre := room_center(c.id)
 	var interior: Array[Vector2i] = []
@@ -575,7 +601,7 @@ func _furnish(c: Dictionary, region: int) -> void:
 				_piece(cover[_rng.randi() % cover.size()], tile_pos(t), _rng.randf_range(0, 360))
 				_box(Vector3(2.2, 2, 2.2), tile_pos(t) + Vector3(0, 1, 0))
 				_solid[t] = true
-		"open":
+		"challenge":
 			for i in mini(2, interior.size()):
 				_piece("rubble_large" if i == 0 else "rubble_half", tile_pos(interior[i]), _rng.randf_range(0, 360))
 				_block(tile_pos(interior[i]), 2.5, 2.5)
@@ -585,18 +611,25 @@ func _furnish(c: Dictionary, region: int) -> void:
 			_block(Vector3(r.position.x * TILE + 1.4, 0, r.position.y * TILE + 1.4), 1.6, 1.6)
 		"checkpoint":
 			_piece("banner_shield_white", Vector3(centre.x - 6.0, 0, r.position.y * TILE + 0.1))
-			_piece("candle_triple", centre + Vector3(-3.0, 0, -3.0))
+			_candles(centre + Vector3(-3.0, 0, -3.0))
 			_label(centre + Vector3(0, 2.6, -3.0), "Checkpoint", Color(0.7, 0.9, 1.0))
 		"loot", "secret":
-			var chest_pos := Vector3(centre.x + 5.0, 0, r.position.y * TILE + 1.8)
-			_piece("chest_gold" if c.role == "secret" else "chest", chest_pos)
-			_box(Vector3(1.6, 1.2, 1.2), chest_pos + Vector3(0, 0.6, 0))
+			# The chest itself is spawned by loot.gd once the room is cleared (chest_spot()).
+			var chest_pos := chest_spot(c.id)
+			_block(chest_pos, 1.8, 1.4)
 			_piece("coin_stack_large", chest_pos + Vector3(-1.6, 0, 0.4))
+		"reviveshrine":
+			var altar := shrine_pos(c.id)
+			_piece("column", altar + Vector3(0, 0, -1.2))
+			_box(Vector3(1.4, 4, 1.4), altar + Vector3(0, 2, -1.2))
+			_candles(altar + Vector3(-1.3, 0, -0.6))
+			_candles(altar + Vector3(1.3, 0, -0.6))
+			_label(altar + Vector3(0, 3.4, -1.2), "Revive shrine", Color(0.75, 1.0, 0.8))
 		"shrine":
 			_piece("column", centre + Vector3(0, 0, -2.5))
 			_box(Vector3(1.4, 4, 1.4), centre + Vector3(0, 2, -2.5))
-			_piece("candle_lit", centre + Vector3(-1.2, 0, -2.0))
-			_piece("candle_lit", centre + Vector3(1.2, 0, -2.0))
+			_candles(centre + Vector3(-1.2, 0, -2.0))
+			_candles(centre + Vector3(1.2, 0, -2.0))
 			_label(centre + Vector3(0, 3.2, -2.5), "Shrine", Color(0.8, 0.7, 1.0))
 		"corridor":
 			var props := ["barrel_large", "box_large", "crates_stacked"]
@@ -606,24 +639,186 @@ func _furnish(c: Dictionary, region: int) -> void:
 	if c.role in ["boss", "finalboss", "hiddenboss"]:
 		for dx in [-10.0, 10.0]:
 			_piece(REGION_BANNERS[region], Vector3(centre.x + dx, 0, r.position.y * TILE + 0.1))
-	# Two torches on the room's north wall (only where a full wall stands).
-	if c.role != "open":
+	_room_fixtures(c)
+	_light_room = -1
+	if c.main and c.id == _last_main():
+		_build_exit(centre + Vector3(0, 0, 2.0))
+
+
+## Light fixtures of one room: wall torches on full north/west walls, candle clusters in free corners,
+## standing torches (braziers) in challenge rooms, and a soft overhead fill light that comes on last.
+func _room_fixtures(c: Dictionary) -> void:
+	var r := rooms[c.id]
+	var centre := room_center(c.id)
+	var x0 := r.position.x * TILE
+	var z0 := r.position.y * TILE
+	var x1 := r.end.x * TILE
+	var z1 := r.end.y * TILE
+	if c.role == "challenge":  # barriers all round: braziers in the corners, candles along the walls
+		for corner in [Vector3(x0 + 2.0, 0, z0 + 2.0), Vector3(x1 - 2.0, 0, z0 + 2.0),
+				Vector3(x0 + 2.0, 0, z1 - 2.0), Vector3(x1 - 2.0, 0, z1 - 2.0)]:
+			_standing_torch(corner)
+		for spot in [Vector3(x0 + r.size.x * TILE * 0.25, 0, z0 + 1.2), Vector3(x1 - r.size.x * TILE * 0.25, 0, z1 - 1.2),
+				Vector3(x0 + 1.2, 0, z1 - r.size.y * TILE * 0.25), Vector3(x1 - 1.2, 0, z0 + r.size.y * TILE * 0.25)]:
+			if is_free(spot, 0.5):
+				_candles(spot)
+	else:
+		var want := 2 if r.size.x <= 4 else (3 if r.size.x <= 6 else 4)
 		var spots: Array[int] = []
 		for x in range(r.position.x, r.end.x):
 			if not _floor.has(Vector2i(x, r.position.y - 1)):
 				spots.append(x)
 		_shuffle(spots)
-		for i in mini(2, spots.size()):
-			_torch(Vector3((spots[i] + 0.5) * TILE, 2.2, r.position.y * TILE + 0.5), 0.0)
-	else:
-		var glow := OmniLight3D.new()
-		glow.light_color = Color(0.75, 0.8, 1.0)
-		glow.light_energy = 1.2
-		glow.omni_range = 18.0
-		glow.position = centre + Vector3(0, 6, 0)
-		add_child(glow)
-	if c.main and c.id == _last_main():
-		_build_exit(centre + Vector3(0, 0, 2.0))
+		for i in mini(want, spots.size()):
+			_torch(Vector3((spots[i] + 0.5) * TILE, 2.2, z0 + 0.5), 0.0)
+		var west: Array[int] = []
+		for y in range(r.position.y + 1, r.end.y):  # skip the corner tile (north torches light it)
+			if not _floor.has(Vector2i(r.position.x - 1, y)):
+				west.append(y)
+		_shuffle(west)
+		for i in mini(1 if r.size.y <= 4 else 2, west.size()):
+			_torch(Vector3(x0 + 0.5, 2.2, (west[i] + 0.5) * TILE), 90.0)
+		# Candles in the south corners (camera side, low barriers there) and the north-east one.
+		for spot in [Vector3(x0 + 1.3, 0, z1 - 1.3), Vector3(x1 - 1.3, 0, z1 - 1.3), Vector3(x1 - 1.3, 0, z0 + 1.3)]:
+			if is_free(spot, 0.5):
+				_candles(spot)
+	var big := maxf(r.size.x, r.size.y)
+	var fill := _omni(centre + Vector3(0, 7.0, 0), FILL_ENERGY * (1.0 + (big - 4.0) / 6.0) * (1.4 if c.role == "challenge" else 1.0),
+		big * TILE * 0.85)
+	fill.light_color = Color(1.0, 0.8, 0.6) if c.role != "challenge" else Color(0.8, 0.82, 1.0)
+	_add_source(fill, [], [], true)
+
+
+## A cluster of 2-3 candles (one light). Unlit models swap to the KayKit lit versions when the room lights up.
+func _candles(pos: Vector3) -> void:
+	var off: Array = []
+	var on: Array = []
+	var count := 2 + _rng.randi() % 2
+	for k in count:
+		var thin := k > 0 and _rng.randf() < 0.6
+		var a := TAU * k / count + _rng.randf_range(-0.4, 0.4)
+		var p := pos + Vector3(cos(a), 0, sin(a)) * (0.0 if k == 0 else 0.32)
+		var rot := _rng.randf_range(0, 360)
+		var unlit := _piece("candle_thin" if thin else "candle", p, rot)
+		var lit := _piece("candle_thin_lit" if thin else "candle_lit", p, rot)
+		if k == 0:
+			unlit.scale = Vector3.ONE * 1.25
+			lit.scale = Vector3.ONE * 1.25
+		off.append(unlit)
+		on.append(lit)
+	_block(pos, 1.0, 1.0)
+	_add_source(_omni(pos + Vector3(0, 1.4, 0), CANDLE_ENERGY, CANDLE_RANGE), off, on)
+
+
+## Standing torch ("brazier") on the floor: the KayKit torch scaled up, swapping to torch_lit.
+func _standing_torch(pos: Vector3) -> void:
+	var base := pos + Vector3(0, 0.395 * BRAZIER_SCALE, 0)
+	var unlit := _piece("torch", base)
+	var lit := _piece("torch_lit", base)
+	unlit.scale = Vector3.ONE * BRAZIER_SCALE
+	lit.scale = Vector3.ONE * BRAZIER_SCALE
+	_box(Vector3(0.7, 2.0, 0.7), pos + Vector3(0, 1.0, 0))
+	var flame := _flame(pos + Vector3(0, (0.395 + 0.78) * BRAZIER_SCALE, 0), 1.6)
+	_add_source(_omni(pos + Vector3(0, 3.0, 0), BRAZIER_ENERGY, BRAZIER_RANGE), [unlit], [lit, flame])
+
+
+## Small emissive flame (glows with the environment's glow).
+func _flame(pos: Vector3, size: float) -> MeshInstance3D:
+	if _flame_mat == null:
+		_flame_mat = StandardMaterial3D.new()
+		_flame_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_flame_mat.albedo_color = Color(1.0, 0.78, 0.4)
+		_flame_mat.emission_enabled = true
+		_flame_mat.emission = FLAME_COLOR
+		_flame_mat.emission_energy_multiplier = 4.0
+	var m := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.09 * size
+	mesh.height = 0.3 * size
+	mesh.radial_segments = 8
+	mesh.rings = 4
+	m.mesh = mesh
+	m.material_override = _flame_mat
+	m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	m.position = pos
+	add_child(m)
+	return m
+
+
+func _omni(pos: Vector3, energy: float, light_range: float) -> OmniLight3D:
+	var light := OmniLight3D.new()
+	light.light_color = LIGHT_COLOR
+	light.light_energy = energy
+	light.omni_range = light_range
+	light.position = pos
+	add_child(light)
+	return light
+
+
+## Registers a light (and the models to swap) with the room being furnished; outside a level room it stays on.
+func _add_source(light: OmniLight3D, off: Array, on: Array, last := false) -> void:
+	if _light_room < 0:
+		for n: Node3D in off:
+			n.visible = false
+		return
+	if not room_lights.has(_light_room):
+		room_lights[_light_room] = []
+	room_lights[_light_room].append({"light": light, "energy": light.light_energy, "off": off, "on": on, "last": last})
+	light.light_energy = 0.0
+	light.visible = false
+	for n: Node3D in on:
+		n.visible = false
+
+
+## Every peer: light room i's fixtures. They come on one after another, nearest to `from` first, spread over
+## `duration` s (0 = all at once, e.g. for a late joiner); the overhead fill light comes on last.
+func light_room(i: int, from: Vector3, duration := 1.0) -> void:
+	if _lit_rooms.has(i):
+		return
+	_lit_rooms[i] = true
+	var srcs: Array = room_lights.get(i, []).duplicate()
+	srcs.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a.last != b.last:
+			return b.last
+		return a.light.position.distance_squared_to(from) < b.light.position.distance_squared_to(from))
+	if duration <= 0.0 or srcs.is_empty():
+		for s: Dictionary in srcs:
+			_switch_on(s)
+			s.light.light_energy = s.energy
+		return
+	var tw := create_tween().set_parallel(true)
+	_light_tweens.append(tw)
+	for k in srcs.size():
+		var s: Dictionary = srcs[k]
+		var delay := duration * k / maxf(1.0, srcs.size() - 1.0) * 0.85
+		tw.tween_callback(_switch_on.bind(s)).set_delay(delay)
+		# A quick flare then settle: reads as a wick catching.
+		tw.tween_property(s.light, "light_energy", s.energy * 1.35, LIGHT_FADE * 0.6).from(0.0).set_delay(delay)
+		tw.tween_property(s.light, "light_energy", s.energy, LIGHT_FADE * 0.4).set_delay(delay + LIGHT_FADE * 0.6)
+	tw.finished.connect(func() -> void: _light_tweens.erase(tw))
+
+
+func _switch_on(s: Dictionary) -> void:
+	if not is_instance_valid(s.light):
+		return
+	s.light.visible = true
+	for n: Node3D in s.off:
+		n.visible = false
+	for n: Node3D in s.on:
+		n.visible = true
+
+
+func is_room_lit(i: int) -> bool:
+	return _lit_rooms.has(i)
+
+
+## Sum of room i's current light energies (0 while dark). Used by tools/rooms_test.gd.
+func room_light_energy(i: int) -> float:
+	var e := 0.0
+	for s: Dictionary in room_lights.get(i, []):
+		if s.light.visible:
+			e += s.light.light_energy
+	return e
 
 
 func _build_exit(pos: Vector3) -> void:
@@ -657,6 +852,49 @@ func _build_exit(pos: Vector3) -> void:
 	label.position.y = 2.4
 	exit_marker.add_child(label)
 	exit_marker.visible = false
+
+
+## Where loot.gd puts a loot / secret room's chest (north-east part of the room, off the doorway cross).
+func chest_spot(i: int) -> Vector3:
+	var r := rooms[i]
+	return Vector3(room_center(i).x + 5.0, 0, r.position.y * TILE + 1.8)
+
+
+## Revive shrine altar: players stand here to raise a fallen teammate (revive.gd).
+func shrine_pos(i: int) -> Vector3:
+	return room_center(i) + Vector3(0, 0, -2.0)
+
+
+## Room indices with this role (e.g. "reviveshrine").
+func rooms_with_role(role: String) -> Array[int]:
+	var out: Array[int] = []
+	for c in layout.get("chunks", []):
+		if c.role == role:
+			out.append(c.id)
+	return out
+
+
+## Block / unblock tiles for enemy pathing (challenge.gd seals a room's doorways with this).
+func set_tiles_solid(tiles: Array, solid: bool) -> void:
+	if _astar == null:
+		return
+	for t: Vector2i in tiles:
+		if _astar.is_in_boundsv(t):
+			_astar.set_point_solid(t, solid or not _floor.has(t) or _solid.has(t))
+
+
+## Every tile just outside room i that is floor (a doorway into a hallway). Used to seal rooms.
+func room_doorways(i: int) -> Array:
+	var out: Array = []  # [outside tile: Vector2i, inside tile: Vector2i]
+	var r := rooms[i]
+	for x in range(r.position.x, r.end.x):
+		for y in range(r.position.y, r.end.y):
+			var t := Vector2i(x, y)
+			for d in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				var o: Vector2i = t + d
+				if not r.has_point(o) and _floor.has(o):
+					out.append([o, t])
+	return out
 
 
 func _label(pos: Vector3, text: String, color: Color) -> void:

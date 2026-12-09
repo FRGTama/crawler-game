@@ -3,6 +3,13 @@ extends Node3D
 ## Everyone walks around the tavern; the host picks at the war table (E). In the campaign the host picks
 ## each site on the map (world_map.gd); combat sites are levels built from level_gen.gd by arena.gd.
 ## The host owns the lobby, the level choice, the level seed, enemy spawning and hit resolution.
+## Level systems live in child nodes (same path on every peer, so they can use RPCs):
+##   Rooms (rooms.gd): room triggers, per-room enemies and rewards, lights, minimap
+##   Challenge (challenge.gd): sealed wave rooms, elites
+##   Loot (loot.gd): chests, reward cards, relics
+##   Revive (revive.gd): downed players, reviving, skeletons, revive shrines
+## Main calls reset() on each in every _enter_* RPC, sync_to(peer) for late joiners, and routes E:
+## the first of revive / loot / exit with a non-empty prompt(me) gets interact(me).
 
 enum State { MENU, LOBBY, PRACTICE, MAP, LEVEL }
 
@@ -20,7 +27,10 @@ const LEVEL_GEN := preload("res://scripts/level_gen.gd")
 const WORLD_MAP_UI := preload("res://scripts/world_map_ui.gd")
 const EXIT_RANGE := 3.0
 const SITE_XP := {4: 40, 5: 30}          # supply cache / camp: XP to everyone, x region number
-const ROOM_XP := {"loot": 20, "secret": 35, "shrine": 60}  # entering these rooms, x region number
+const ROOMS_SCRIPT := preload("res://scripts/rooms.gd")
+const CHALLENGE_SCRIPT := preload("res://scripts/challenge.gd")
+const LOOT_SCRIPT := preload("res://scripts/loot.gd")
+const REVIVE_SCRIPT := preload("res://scripts/revive.gd")
 enum XpMode {WEIGHTED, SHARED}
 
 @onready var arena: Node3D = $Arena
@@ -47,8 +57,18 @@ var run_current := 0            # site the party stands on (a mystery site never
 var site_id := -1               # site whose level is being played
 var level_layout: Dictionary = {}
 var exit_open := false
-var _chunk_triggered := {}      # host: chunk index -> true once players walked in and enemies spawned
-var _chunk_enemies := {}        # host: chunk index -> enemy nodes spawned there
+
+## Host: an enemy just died (before it is freed). enemy.gd calls on_enemy_died().
+signal enemy_died(enemy: Node3D)
+
+# Level systems (see the header).
+var rooms: Node
+var challenge: Node
+var loot: Node
+var revive: Node
+var ui_layer: CanvasLayer       # HUD layer; systems add their own UI here
+var ui_blockers := {}           # name -> true while a system's full-screen UI is open (players ignore input)
+var _interact_owner: Node = null  # system whose prompt is showing (null = exit / war table / none)
 
 # UI (built in code to keep scenes small)
 var _menu: Control
@@ -82,6 +102,12 @@ func _ready() -> void:
 	_projectiles.name = "Projectiles"
 	add_child(_projectiles)
 	_build_ui()
+	for pair in [["Rooms", ROOMS_SCRIPT], ["Challenge", CHALLENGE_SCRIPT], ["Loot", LOOT_SCRIPT], ["Revive", REVIVE_SCRIPT]]:
+		var n: Node = pair[1].new()
+		n.name = pair[0]
+		n.set("main", self)
+		add_child(n)
+		set(pair[0].to_lower(), n)
 	Net.status_changed.connect(func(text: String) -> void: _status.text = text)
 	Net.session_started.connect(_on_session_started)
 	multiplayer.peer_connected.connect(_on_peer_connected)
@@ -129,6 +155,8 @@ func _on_peer_connected(id: int) -> void:
 	elif state == State.LEVEL:
 		_enter_level.rpc_id(id, run_seed, run_visited, run_current, site_id)
 		_set_exit.rpc_id(id, exit_open)
+		for sys in _systems():
+			sys.sync_to(id)
 	else:
 		_enter_lobby.rpc_id(id)
 	_set_xp_mode.rpc_id(id, xp_mode)
@@ -166,6 +194,7 @@ func _sync_lobby(names: Dictionary) -> void:
 func _enter_lobby() -> void:
 	state = State.LOBBY
 	_level_run += 1
+	_reset_systems()
 	_clear_projectiles()
 	arena.build_tavern()
 	_menu.visible = false
@@ -247,6 +276,7 @@ func _start_practice() -> void:
 func _enter_practice(seed_value: int, wave_number: int) -> void:
 	state = State.PRACTICE
 	_level_run += 1
+	_reset_systems()
 	_clear_projectiles()
 	level_seed = seed_value
 	wave = wave_number
@@ -277,6 +307,32 @@ func _spawn_player(id: int) -> void:
 	var p: Node3D = PLAYER_SCENE.instantiate()
 	p.name = str(id)
 	players.add_child(p, true)
+
+
+func _systems() -> Array:
+	return [rooms, challenge, loot, revive]
+
+
+func _reset_systems() -> void:
+	for sys in _systems():
+		sys.reset()
+
+
+## Host: spawn one enemy (replicated by the EnemySpawner). `setup` runs before it enters the tree
+## (e.g. challenge.gd sets elite buffs there) so the spawn sync carries those values.
+func spawn_enemy(kind: int, pos: Vector3, setup := Callable()) -> Node3D:
+	var e: Node3D = ENEMY_SCENE.instantiate()
+	e.kind = kind
+	e.position = pos
+	if setup.is_valid():
+		setup.call(e)
+	enemies.add_child(e, true)
+	return e
+
+
+## Host: enemy.gd calls this when an enemy dies (before XP is awarded).
+func on_enemy_died(e: Node3D) -> void:
+	enemy_died.emit(e)
 
 
 ## Threat budget per wave, scaled by party size like the level generator (0.6 + 0.2 per player).
@@ -311,7 +367,8 @@ func _in_combat() -> bool:
 
 func _physics_process(_delta: float) -> void:
 	if multiplayer.is_server() and state == State.LEVEL:
-		_level_tick()
+		rooms.host_tick()
+		revive.host_tick()
 		return
 	if not multiplayer.is_server() or state != State.PRACTICE or _wave_pending:
 		return
@@ -529,7 +586,7 @@ func _process(_delta: float) -> void:
 		_mana_bar.max_value = me.max_mana
 		_mana_bar.value = me.mana
 		_ability_label.text = me.ability_status()
-	ui_open = _graph.visible or state == State.MAP
+	ui_open = _graph.visible or state == State.MAP or not ui_blockers.is_empty()
 	if state == State.LOBBY:
 		_update_war_table_prompt(me)
 		return
@@ -568,8 +625,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_retreat()
 	elif event.is_action_pressed("interact") and state == State.LOBBY and _prompt.visible and multiplayer.is_server():
 		_levels.visible = true
-	elif event.is_action_pressed("interact") and state == State.LEVEL and _prompt.visible and multiplayer.is_server() and exit_open:
-		_complete_site(site_id)
+	elif event.is_action_pressed("interact") and state == State.LEVEL and _prompt.visible and not ui_open:
+		var me := players.get_node_or_null(str(multiplayer.get_unique_id()))
+		if _interact_owner != null:
+			_interact_owner.interact(me)
+		elif multiplayer.is_server() and exit_open:
+			_complete_site(site_id)
 
 
 # ---------------------------------------------------------------- UI
@@ -577,6 +638,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	ui_layer = layer
 
 	# Main menu
 	_menu = _panel(layer)
@@ -826,6 +888,7 @@ func _open_map() -> void:
 func _enter_map(seed_value: int, visited: Array, current: int) -> void:
 	state = State.MAP
 	_level_run += 1
+	_reset_systems()
 	_clear_projectiles()
 	run_seed = seed_value
 	run_visited = visited
@@ -874,8 +937,6 @@ func _travel(id: int) -> void:
 ## Host: build a site's level on every peer and drop the party at its entry.
 func _start_level(id: int) -> void:
 	_clear_actors()
-	_chunk_triggered.clear()
-	_chunk_enemies.clear()
 	_enter_level.rpc(run_seed, run_visited, run_current, id)
 	_set_exit.rpc(false)
 	_respawn_party()
@@ -885,6 +946,7 @@ func _start_level(id: int) -> void:
 func _enter_level(seed_value: int, visited: Array, current: int, id: int) -> void:
 	state = State.LEVEL
 	_level_run += 1
+	_reset_systems()
 	_clear_projectiles()
 	run_seed = seed_value
 	run_visited = visited
@@ -905,75 +967,6 @@ func _enter_level(seed_value: int, visited: Array, current: int, id: int) -> voi
 func _set_exit(open: bool) -> void:
 	exit_open = open
 	arena.set_exit_open(open)
-
-
-## Host: per frame in a level. Players walking into a room wake its enemies (threat budget),
-## checkpoints move the respawn point, boss rooms open the exit when cleared.
-func _level_tick() -> void:
-	var party := players.get_children()
-	for c in level_layout.chunks:
-		var i: int = c.id
-		if _chunk_triggered.has(i):
-			continue
-		var inside: Array = []
-		for p in party:
-			if not p.is_dead() and arena.room_at(p.global_position) == i:
-				inside.append(p.global_position)
-		if inside.is_empty():
-			continue
-		_chunk_triggered[i] = true
-		_spawn_chunk(c, inside)
-		if c.role == "checkpoint":
-			for p in party:
-				p.set_respawn.rpc_id(p.name.to_int(), arena.room_center(i))
-			_announce.rpc("Checkpoint reached")
-		if ROOM_XP.has(c.role):
-			var xp: int = ROOM_XP[c.role] * (level_layout.region + 1)
-			_party_xp(xp)
-			_announce.rpc("%s: +%d XP for everyone" % [c.name, xp])
-		if c.role in ["exit", "shrine"] and not exit_open:
-			_set_exit.rpc(true)
-	# Boss rooms: the exit opens once everything spawned there is dead.
-	if not exit_open and level_layout.end_role in LEVEL_GEN.BOSS_ROLES:
-		var last: int = arena._last_main()
-		if _chunk_triggered.has(last):
-			var alive: Array = _chunk_enemies.get(last, []).filter(func(e: Node) -> bool:
-				return is_instance_valid(e) and e.is_inside_tree() and not e.is_dying())
-			if alive.is_empty():
-				_set_exit.rpc(true)
-				_announce.rpc("%s defeated! The exit is open." % level_layout.chunks[last].name)
-
-
-## Host: spend a chunk's threat budget on skeletons (a champion first in boss rooms).
-func _spawn_chunk(c: Dictionary, away: Array) -> void:
-	var budget := LEVEL_GEN.threat_budget(c.threat, level_layout.region, players.get_child_count())
-	if budget < 2:
-		return
-	var points: Array[Vector3] = arena.room_spawn_points(c.id, away)
-	if points.is_empty():
-		points = arena.room_spawn_points(c.id, [], 0.0)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([level_seed, c.id, "spawn"])
-	var list: Array = []
-	var i := 0
-	while budget >= 2 and not points.is_empty():
-		var kind := rng.randi() % 3
-		if c.role in LEVEL_GEN.BOSS_ROLES and list.is_empty():
-			kind = ENEMY_SCRIPT.CHAMPION
-		var price: int = ENEMY_SCRIPT.cost(kind)
-		if price > budget:
-			kind = 0
-			price = 2
-		var p: Vector3 = points[rng.randi() % points.size()]
-		points.erase(p)
-		var e: Node3D = ENEMY_SCENE.instantiate()
-		e.kind = kind
-		e.position = arena.free_point_near(p, i, 0.9)
-		enemies.add_child(e, true)
-		list.append(e)
-		budget -= price
-		i += 1
-	_chunk_enemies[c.id] = list
 
 
 ## Host: the party finished a site (level exit or a non-combat site).
@@ -1026,7 +1019,16 @@ func _update_level_hud(me: Node3D) -> void:
 	_hud_label.text = "%s  ·  %s  ·  %s  ·  Enemies %d  ·  Players %d" % [
 		WORLD_MAP.REGIONS[node.region].name, LEVEL_GEN.KIND_NAMES[level_layout.kind],
 		area if area != "" else "on the road", enemies.get_child_count(), players.get_child_count()]
-	var near := exit_open and me != null and me.global_position.distance_to(arena.exit_marker.global_position) < EXIT_RANGE
-	_prompt.visible = near
-	if near:
-		_prompt.text = "[E]  Leave the level" if multiplayer.is_server() else "Waiting for the host at the exit"
+	# Interaction prompt: revive > chest > exit (first system with something to say wins).
+	_interact_owner = null
+	var text := ""
+	if me != null:
+		for sys in [revive, loot]:
+			text = sys.prompt(me)
+			if text != "":
+				_interact_owner = sys
+				break
+	if text == "" and exit_open and me != null and me.global_position.distance_to(arena.exit_marker.global_position) < EXIT_RANGE:
+		text = "[E]  Leave the level" if multiplayer.is_server() else "Waiting for the host at the exit"
+	_prompt.visible = text != ""
+	_prompt.text = text

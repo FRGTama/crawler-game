@@ -115,9 +115,9 @@ func _pathing_test() -> void:
 	var me: Node3D = main.players.get_node("1")
 	var arena: Node = main.arena
 	# Player in the hallway past room 1, enemy in the entry room's far corner: no straight line between them.
-	main._chunk_triggered = {}
+	main.rooms._triggered = {}
 	for c in main.level_layout.chunks:
-		main._chunk_triggered[c.id] = true  # no encounter spawns during this test
+		main.rooms._triggered[c.id] = true  # no encounter spawns during this test
 	var r: Rect2i = arena.rooms[0]
 	var start := Vector3(r.position.x * 4.0 + 2.0, 0, r.position.y * 4.0 + 2.0)
 	var goal: Vector3 = arena.room_center(1)
@@ -172,7 +172,7 @@ func _full_run() -> void:
 			me.global_position = main.arena.room_center(c.id)
 			me.spawn_point = me.global_position
 			await _wait(0.15)
-			spawned += main._chunk_enemies.get(c.id, []).size()
+			spawned += main.rooms._enemies.get(c.id, []).size()
 			for en in main.enemies.get_children():
 				if not en.is_dying():
 					en.apply_damage(100000, 1)
