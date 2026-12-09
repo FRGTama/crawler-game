@@ -676,6 +676,14 @@ func _on_fx_changed(old: int) -> void:
 		FX.burst(self, _orb.position, Color(0.45, 0.4, 0.55), 0.6)  # fizzle puff
 
 
+## Host -> owner: respawn here from now on (campaign checkpoint, see main.gd).
+@rpc("any_peer", "call_local", "reliable")
+func set_respawn(pos: Vector3) -> void:
+	if multiplayer.get_remote_sender_id() not in [0, 1]:
+		return
+	spawn_point = pos
+
+
 ## Host -> owner: XP for a kill (see main.gd award_xp).
 @rpc("any_peer", "call_local", "reliable")
 func gain_xp(amount: int) -> void:

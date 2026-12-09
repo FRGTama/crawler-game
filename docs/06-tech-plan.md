@@ -55,17 +55,19 @@ In `game/` (details in `game/README.md`):
 - **Character select** (added 2026-12-09): main menu with 3D preview, class choice synced to all peers (`character` on player).
 - **Classes + mana** (added 2026-12-09): `CLASSES` / `SWINGS` in `player.gd`. Melee swings use curves sampled from each animation (`tools/measure.gd`); the host resolves hits (`request_melee`, `request_area`, `request_dash`, `request_stun`). Arrows and missiles (`projectile.gd`) are spawned on every peer by the host; only the host's copy checks hits. Ability visuals replicate through `fx_state` (player) and `stunned` (enemy). Mana is owner-only. Verified headless (`tools/class_test.gd`, host + guest with `tools/guest_test.gd`) and rendered (`tools/shots.gd`).
 
+- **Campaign: kingdom map + levels** (added 2026-12-09): War Table → Campaign starts a seeded run. `world_map.gd` (map generator, port of the prototype `gen()`), `world_map_ui.gd` (map screen drawn in code, host picks, guests watch), `level_gen.gd` (level layout port + threat budget), `arena.gd` `build_level()` (rooms + hallways on a 4 m tile grid, auto walls, furnishing by role, AStarGrid2D for enemy pathing), campaign flow in `main.gd` (travel, room-triggered spawns, checkpoint respawn, exit, retreat, late joiners). New enemy kind: Skeleton Champion (boss rooms). Details in [04](04-world-map.md) and [05](05-level-design.md). Verified headless on 4.7.2: `tools/campaign_test.gd` (200 maps: boss and every site reachable, deterministic; 40 levels: every room reachable, ~20–27 ms per build; enemy walks around walls; retreat; full run to the final boss) and `tools/guest_level_test.gd` (guest joins a level, wakes and hits enemies). Class tests and practice guest test still pass.
+
 ## Prototype scope (smallest playable slice)
 
 1. ~~Isometric camera, movement + dodge, one melee attack, health.~~ done (M1)
 2. ~~Multiplayer host/join, synced players and enemies.~~ done (M1)
-3. Level generator ported to GDScript; 6–8 chunk scenes for one region.
-4. 2 enemy types + spawner using the threat budget.
-5. Run loop: entry → arena → retreat point → mini boss → exit → map.
-6. Map screen with 1 region from the kingdom generator.
+3. ~~Level generator ported to GDScript~~ done; rooms generated per role for all 3 regions instead of hand-made chunk scenes.
+4. ~~Enemy types + spawner using the threat budget~~ done: 3 skeleton kinds + champion, spawned per room from the budget.
+5. ~~Run loop: entry → rooms → checkpoint → boss → exit → map~~ mostly done (retreat goes back to the map; retreat costs and real rewards open).
+6. ~~Map screen from the kingdom generator~~ done, all 3 regions (not just 1).
 7. ~~Stat graph~~ done: full 70-node graph (keystone effects pending).
 
-Later: full stat graph, 3 regions, merchant/economy, Steam, survival items.
+Later: full stat graph, merchant/economy, events, shrine perks, Steam, survival items.
 
 ## Repo
 

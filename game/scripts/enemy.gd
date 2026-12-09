@@ -10,8 +10,13 @@ const KINDS := [
 	["Skeleton_Minion", 40, 3.6, 8, 2, &"Unarmed_Melee_Attack_Punch_A"],
 	["Skeleton_Rogue", 35, 4.4, 7, 3, &"Unarmed_Melee_Attack_Kick"],
 	["Skeleton_Warrior", 80, 2.8, 14, 4, &"Unarmed_Melee_Attack_Punch_B"],
+	["Skeleton_Warrior", 500, 3.0, 22, 12, &"Unarmed_Melee_Attack_Punch_B"],  # champion: campaign boss
 ]
-const XP_REWARD := [10, 15, 25]  # per kind: minion, rogue, warrior
+const XP_REWARD := [10, 15, 25, 150]  # per kind: minion, rogue, warrior, champion
+const CHAMPION := 3
+const CHAMPION_SCALE := 1.6
+const AGGRO_RANGE := 28.0      # campaign levels: enemies ignore players farther than this
+const REPATH_TIME := 0.3       # campaign levels: how often the grid path is refreshed
 const ENGAGE_RANGE := 1.7      # starts an attack when a player is this close
 const ATTACK_REACH := 2.3      # hitbox radius
 const ATTACK_MIN_DOT := 0.3    # hitbox half-angle = acos(0.3) ~ 73 degrees
@@ -60,6 +65,8 @@ var _lock_t := 1.0  # time spent rising out of the ground
 var _dying := false
 var _stars: Node3D
 var damage_by := {}  # host only: peer id -> damage dealt, for damage-weighted XP
+var _waypoint := Vector3.ZERO  # host, campaign levels: next point on the path to the target
+var _repath_t := 0.0
 
 
 static func cost(k: int) -> int:
@@ -69,7 +76,7 @@ static func cost(k: int) -> int:
 func _ready() -> void:
 	_build_model()
 	_health_bar = HEALTH_BAR.new()
-	_health_bar.position = Vector3(0, 2.7, 0)
+	_health_bar.position = Vector3(0, 2.7 * (CHAMPION_SCALE if kind == CHAMPION else 1.0), 0)
 	add_child(_health_bar)
 	_zone = FX.make_zone(self, ATTACK_REACH, ATTACK_MIN_DOT, ATTACK_INNER, Color(0.95, 0.15, 0.1, 0.0))
 	_stars = FX.make_stars(self, Vector3(0, 2.35, 0))
@@ -87,6 +94,8 @@ func _build_model() -> void:
 		_model.queue_free()
 	var scene: PackedScene = load("res://assets/kaykit/skeletons/%s.glb" % KINDS[kind][0])
 	_model = scene.instantiate()
+	if kind == CHAMPION:
+		_model.scale = Vector3.ONE * CHAMPION_SCALE
 	$Visual.add_child(_model)
 	_played = &""
 	_anim = _model.find_child("AnimationPlayer", true, false)
@@ -143,7 +152,9 @@ func _think(delta: float) -> void:
 	if _dying or _lock_t > 0.0:
 		velocity = Vector3.ZERO
 		return
-	var target := _nearest_player()
+	var arena: Node = get_tree().current_scene.get("arena")
+	var in_level: bool = arena != null and arena.is_level()
+	var target := _nearest_player(AGGRO_RANGE if in_level else INF)
 	if target == null:
 		anim_name = &"Idle"
 		return
@@ -151,7 +162,19 @@ func _think(delta: float) -> void:
 	to.y = 0.0
 	rotation.y = atan2(to.x, to.z)
 	if to.length() > ENGAGE_RANGE:
-		velocity = to.normalized() * float(KINDS[kind][2])
+		var goal := target.global_position
+		if in_level:
+			# Walls between rooms: follow the tile path, refreshed a few times a second.
+			_repath_t -= delta
+			if _repath_t <= 0.0 or Vector2(_waypoint.x - global_position.x, _waypoint.z - global_position.z).length() < 0.6:
+				_waypoint = arena.next_waypoint(global_position, goal)
+				_repath_t = REPATH_TIME
+			goal = _waypoint
+		var move := goal - global_position
+		move.y = 0.0
+		if move.length() > 0.05:
+			rotation.y = atan2(move.x, move.z)
+		velocity = move.normalized() * float(KINDS[kind][2])
 		anim_name = &"Running_A"
 		move_and_slide()
 		position.y = 0.0
@@ -180,9 +203,9 @@ func _attack() -> void:
 			p.receive_damage.rpc_id(p.name.to_int(), int(KINDS[kind][3]), global_position, String(name))
 
 
-func _nearest_player() -> Node3D:
+func _nearest_player(max_dist := INF) -> Node3D:
 	var best: Node3D = null
-	var best_d := INF
+	var best_d := max_dist * max_dist
 	for p in get_tree().get_nodes_in_group("players"):
 		if p.hp <= 0:
 			continue

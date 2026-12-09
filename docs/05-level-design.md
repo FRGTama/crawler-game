@@ -27,11 +27,33 @@ Each map site is a level built from **hand-made chunks stitched along a mostly l
 5. **Threat budget per chunk** = base × region multiplier (×1 / ×1.3 / ×1.6) × party scale (0.6 + 0.2 × players). Base: corridor 2, ambush 4, arena 6, open 5, loot 2, secret 3, exit 1, mini boss 12, hidden boss 14, final boss 20.
 6. **Estimated length:** ~1.1 min per main chunk + 0.7 per side chunk + 2 for boss ends → roughly 6–12 min per level (assumption, not decided).
 
-## For the real engine
+## In-game (Godot, 2026-12-09)
 
-- Each chunk is a prefab scene with **sockets** (door positions on N/E/S/W), tags (role, region, open/closed) and spawn points.
-- Stitching: walk the layout graph, pick a chunk whose sockets match the needed doors, rotate to fit, reject overlaps.
-- Spawner spends the chunk's threat budget on enemy groups.
+Layout: `game/scripts/level_gen.gd` (port of the mock-up `gen()` above, same rules and per-region names). 3D build: `build_level()` in `game/scripts/arena.gd`.
+
+**Rooms instead of prefabs (for now).** The "hand-made chunk prefabs with sockets" plan is replaced by rooms generated per role; prefab scenes may come later (open question).
+
+- Tile grid of 4 m tiles; chunk centres 10 tiles apart; one room per chunk, joined by **2-tile (8 m) hallways**.
+- Room size by role:
+
+| Size (tiles) | Roles |
+|---|---|
+| 4×4 | entry, corridor, checkpoint, loot, secret, exit, shrine |
+| 6×6 | ambush, arena, hidden boss |
+| 8×8 | open field, mini boss, final boss |
+
+- **Walls** auto-placed where floor meets empty: north/west edges full walls, south/east low barriers (camera never hidden). Open-field rooms use barriers all round.
+- Region sets for floor, wall and banner pieces.
+- **Furnishing by role:** pillars in arenas and boss rooms, cover in ambush rooms, chests in loot/secret, a column in shrines, banner + "Checkpoint" label in checkpoints, torches on north walls. Cover never sits on a room's centre lines, so doorways stay connected.
+
+**Encounters (host):**
+- A room's enemies spawn when a player first walks in. Budget = base × region mult × (0.6 + 0.2 × players) × `THREAT_SCALE` 2.0. Entry, checkpoint and shrine have base 0.
+- Boss rooms start with a **Skeleton Champion** (warrior model ×1.6, 500 HP, 22 dmg, cost 12, 150 XP).
+- **Checkpoint** room moves everyone's respawn point there.
+- Loot / secret / shrine rooms give party XP: 20 / 35 / 60 × region number.
+- **Exit ring** in the last room: normal levels and shrines open it when the party reaches that room; boss levels open it when the boss room is cleared. Host presses **E** at it to finish; guests see a waiting prompt.
+
+**Enemy pathing in levels:** AStarGrid2D over floor tiles (pillars and cover blocked), straight line when clear, refreshed every 0.3 s. Enemies ignore players farther than 28 m.
 
 ## Isometric constraints
 
@@ -42,3 +64,5 @@ Each map site is a level built from **hand-made chunks stitched along a mostly l
 ## Retreat (to detail)
 
 Retreat points at entry and checkpoint. Retreating resets the level from that point without losing run progress. Costs and limits are open.
+
+Built so far: host presses **Esc** (or the button) in a level → back to the map, site not cleared, can be re-picked (fresh level each time, same layout from the seed). Checkpoint only moves the respawn point.

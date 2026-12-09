@@ -17,7 +17,7 @@ Why: a Slay the Spire grid was prototyped first; the user preferred the kingdom 
 | III | The Hollow Crown (north, capital) | Castle Valdren | **Final boss** |
 | – | Isle of Ravens (off the coast) | – | Mystery site, never on the main route |
 
-## Generation rules (as implemented in the mock-up)
+## Generation rules (mock-up, ported 1:1 to `game/scripts/world_map.gd`)
 
 Per region, from the run seed:
 
@@ -31,6 +31,26 @@ Per region, from the run seed:
 8. Each region's stronghold is the entry of the next region. The run starts at a party banner in the south.
 
 Seed: same seed → same map for every player (host generates; clients use the same seed).
+
+## In-game (Godot, 2026-12-09)
+
+- War Table → **Campaign** starts a run with a random seed. All 3 regions, 4 sites per region, 1 extra fork.
+- **Map screen** (`world_map_ui.gd`): full screen for everyone, drawn in code (region outlines, routes, site letters, legend).
+  - Bright pulsing ring = reachable site; gold ring = where the party stands; walked routes in gold.
+  - Hover/click shows site info: region, visited/reachable, and for combat sites a **level preview** (areas, ~minutes, main-path area names).
+  - **Host picks** the next site and presses **Travel**; guests see "The host picks the next site". Host can **abandon** the run (back to the tavern).
+- **Mystery** sites are dead ends: after one the party continues from the site it came from. **Isle of Ravens** is drawn but unreachable.
+- What each site does:
+
+| Site | Effect now |
+|---|---|
+| Level, Mini boss, Mystery, Final boss | Combat level from `level_gen.gd` (see [05](05-level-design.md)) |
+| Supply cache | +40 XP × region number for everyone (placeholder) |
+| Camp | +30 XP × region number for everyone (placeholder) |
+| Merchant, Event | Message only; content comes later |
+
+- Final boss cleared → "kingdom retaken", everyone back to the tavern.
+- Late joiners get the map (or the current level).
 
 ## Mock-up
 

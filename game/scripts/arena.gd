@@ -3,8 +3,10 @@ extends Node3D
 ## - build(seed): the practice arena, a seeded 7x7-tile room (same seed -> same room on every peer).
 ##   Stand-in for the chunk stitcher in docs/05-level-design.md.
 ## - build_tavern(): the lobby tavern, a fixed hand-placed room with the war table (level select).
+## - build_level(layout): a campaign level from level_gen.gd: one room per chunk, joined by hallways,
+##   on a tile grid (walls are placed wherever floor meets empty space). Enemies path with AStarGrid2D.
 
-enum Mode { NONE, ARENA, TAVERN }
+enum Mode { NONE, ARENA, TAVERN, LEVEL }
 
 const TILE := 4.0
 const N := 7  # tiles per side
@@ -34,6 +36,11 @@ func clear() -> void:
 		c.queue_free()
 	pillar_cells.clear()
 	_blockers.clear()
+	_floor.clear()
+	_solid.clear()
+	rooms.clear()
+	_astar = null
+	exit_marker = null
 	mode = Mode.NONE
 
 
@@ -61,6 +68,8 @@ func player_spawn_point(index: int) -> Vector3:
 	var base := Vector3(-4.0 + 2.0 * (index % 5), 0.0, HALF - 4.0)
 	if mode == Mode.TAVERN:
 		base = Vector3(-1.0 + 1.8 * (index % 5), 0.0, 1.5)
+	elif mode == Mode.LEVEL:
+		base = room_center(0) + Vector3(-3.0 + 1.5 * (index % 5), 0.0, 1.5)
 	return free_point_near(base, index, 0.7)
 
 
@@ -292,3 +301,406 @@ func _dining_table(piece: String, pos: Vector3, rot: float) -> void:
 	_box(Vector3(2.0, 1.2, 2.0), pos + Vector3(0, 0.6, 0))
 	for off in [Vector3(-1.5, 0, 0), Vector3(1.5, 0, 0)]:
 		_piece("chair", pos + off, 90.0 if off.x < 0 else -90.0)
+
+
+# ---------------------------------------------------------------- campaign level (level_gen.gd layout)
+
+const CELL_PITCH := 10        # tiles between chunk centres on the layout grid
+const HALL_WIDTH := 2         # hallway width in tiles (8 m: room for the party, camera sees in)
+const ROOM_SIZE := {          # role -> room size in tiles (w, h)
+	"entry": Vector2i(4, 4), "checkpoint": Vector2i(4, 4), "corridor": Vector2i(4, 4), "ambush": Vector2i(6, 6),
+	"arena": Vector2i(6, 6), "open": Vector2i(8, 8), "loot": Vector2i(4, 4), "secret": Vector2i(4, 4),
+	"exit": Vector2i(4, 4), "boss": Vector2i(8, 8), "shrine": Vector2i(4, 4), "hiddenboss": Vector2i(6, 6),
+	"finalboss": Vector2i(8, 8),
+}
+const REGION_FLOORS := [
+	["floor_dirt_large", "floor_dirt_large", "floor_tile_large", "floor_dirt_large_rocky"],
+	["floor_tile_large", "floor_tile_large", "floor_tile_big_grate", "floor_tile_large_rocks"],
+	["floor_tile_large", "floor_tile_large", "floor_tile_large", "floor_tile_big_grate", "floor_tile_large_rocks"],
+]
+const REGION_WALLS := [
+	["wall", "wall", "wall_cracked", "wall_broken", "wall_window_open"],
+	["wall", "wall", "wall_cracked", "wall_arched", "wall_archedwindow_open"],
+	["wall", "wall", "wall_window_open", "wall_arched", "wall_cracked"],
+]
+const REGION_BANNERS := ["banner_patternA_red", "banner_patternB_blue", "banner_shield_yellow"]
+const RUBBLE_FLOORS := ["floor_dirt_large_rocky", "floor_tile_large_rocks"]
+
+var layout: Dictionary = {}           # the level_gen.gd layout being shown
+var rooms: Array[Rect2i] = []         # chunk index -> room rect in tiles
+var exit_marker: Node3D               # glowing ring in the last chunk; visible once the exit is open
+var _floor := {}                      # Vector2i tile -> chunk index (-1 = hallway)
+var _solid := {}                      # Vector2i tile -> true: blocked for enemy pathing (pillars, cover)
+var _astar: AStarGrid2D
+
+
+func build_level(level_layout: Dictionary, level_seed: int) -> void:
+	clear()
+	mode = Mode.LEVEL
+	layout = level_layout
+	_rng.seed = level_seed
+	var region: int = layout.region
+	# Rooms.
+	for c in layout.chunks:
+		var size: Vector2i = ROOM_SIZE[c.role]
+		var centre: Vector2i = c.cell * CELL_PITCH
+		var r := Rect2i(centre - size / 2, size)
+		rooms.append(r)
+		for x in range(r.position.x, r.end.x):
+			for y in range(r.position.y, r.end.y):
+				_floor[Vector2i(x, y)] = c.id
+	# Hallways between linked chunks (always neighbouring cells).
+	for l in layout.links:
+		var a: Dictionary = layout.chunks[l[0]]
+		var b: Dictionary = layout.chunks[l[1]]
+		var ca: Vector2i = a.cell * CELL_PITCH
+		var cb: Vector2i = b.cell * CELL_PITCH
+		var lo := Vector2i(mini(ca.x, cb.x), mini(ca.y, cb.y))
+		var hi := Vector2i(maxi(ca.x, cb.x), maxi(ca.y, cb.y))
+		if ca.y == cb.y:
+			lo.y -= HALL_WIDTH / 2
+			hi.y = lo.y + HALL_WIDTH - 1
+		else:
+			lo.x -= HALL_WIDTH / 2
+			hi.x = lo.x + HALL_WIDTH - 1
+		for x in range(lo.x, hi.x + 1):
+			for y in range(lo.y, hi.y + 1):
+				var t := Vector2i(x, y)
+				if not _floor.has(t):
+					_floor[t] = -1
+	_build_level_floor(region)
+	_build_level_walls(region)
+	for c in layout.chunks:
+		_furnish(c, region)
+	_build_astar()
+
+
+func is_level() -> bool:
+	return mode == Mode.LEVEL
+
+
+## World position of a tile's centre.
+func tile_pos(t: Vector2i) -> Vector3:
+	return Vector3((t.x + 0.5) * TILE, 0.0, (t.y + 0.5) * TILE)
+
+
+func tile_of(p: Vector3) -> Vector2i:
+	return Vector2i(floori(p.x / TILE), floori(p.z / TILE))
+
+
+func room_center(i: int) -> Vector3:
+	if i < 0 or i >= rooms.size():
+		return Vector3.ZERO
+	var r := rooms[i]
+	return Vector3((r.position.x + r.size.x / 2.0) * TILE, 0.0, (r.position.y + r.size.y / 2.0) * TILE)
+
+
+## Chunk whose room contains p, or -1 (hallway / outside / not a level).
+func room_at(p: Vector3) -> int:
+	if mode != Mode.LEVEL:
+		return -1
+	var t := tile_of(p)
+	for i in rooms.size():
+		if rooms[i].has_point(t):
+			return i
+	return -1
+
+
+func chunk_name_at(p: Vector3) -> String:
+	var i := room_at(p)
+	return layout.chunks[i].name if i >= 0 else ""
+
+
+## Clear 2 m grid spots in a chunk's room, at least `min_dist` from `away` (the players who walked in).
+func room_spawn_points(i: int, away: Array, min_dist := 6.0) -> Array[Vector3]:
+	var pts: Array[Vector3] = []
+	var r := rooms[i]
+	var x := r.position.x * TILE + 1.5
+	while x <= r.end.x * TILE - 1.5:
+		var z := r.position.y * TILE + 1.5
+		while z <= r.end.y * TILE - 1.5:
+			var p := Vector3(x, 0, z)
+			var ok := is_free(p, 0.9)
+			for a: Vector3 in away:
+				if Vector2(a.x - p.x, a.z - p.z).length() < min_dist:
+					ok = false
+			if ok:
+				pts.append(p)
+			z += 2.0
+		x += 2.0
+	return pts
+
+
+## Where an enemy at `from` should head to reach `to`: straight if nothing is in the way,
+## otherwise the next tile on the grid path (AStarGrid2D over the floor tiles).
+func next_waypoint(from: Vector3, to: Vector3) -> Vector3:
+	if mode != Mode.LEVEL or _astar == null:
+		return to
+	var a := tile_of(from)
+	var b := tile_of(to)
+	if a == b or line_clear(from, to):
+		return to
+	if not _astar.is_in_boundsv(a) or not _astar.is_in_boundsv(b) or _astar.is_point_solid(b):
+		return to
+	var path := _astar.get_id_path(a, b, true)
+	if path.size() < 2:
+		return to
+	var wp := tile_pos(path[1])
+	for k in range(2, mini(path.size(), 5)):
+		if line_clear(from, tile_pos(path[k])):
+			wp = tile_pos(path[k])
+	return wp
+
+
+## True if a 1.2 m wide body can walk straight from a to b over floor tiles (ignores props).
+func line_clear(a: Vector3, b: Vector3) -> bool:
+	var d := Vector2(b.x - a.x, b.z - a.z)
+	var steps := maxi(1, ceili(d.length() / 0.5))
+	for i in steps + 1:
+		var p := Vector2(a.x, a.z) + d * (float(i) / steps)
+		for off in [Vector2(0.6, 0.6), Vector2(-0.6, 0.6), Vector2(0.6, -0.6), Vector2(-0.6, -0.6)]:
+			var q: Vector2 = p + off
+			var t := Vector2i(floori(q.x / TILE), floori(q.y / TILE))
+			if not _floor.has(t) or _solid.has(t):
+				return false
+	return true
+
+
+func set_exit_open(open: bool) -> void:
+	if exit_marker:
+		exit_marker.visible = open
+
+
+func exit_pos() -> Vector3:
+	return room_center(_last_main())
+
+
+func _last_main() -> int:
+	var last := 0
+	for c in layout.chunks:
+		if c.main:
+			last = c.id
+	return last
+
+
+func _build_level_floor(region: int) -> void:
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := -lo
+	var floors: Array = REGION_FLOORS[region]
+	for t: Vector2i in _floor:
+		lo = Vector2i(mini(lo.x, t.x), mini(lo.y, t.y))
+		hi = Vector2i(maxi(hi.x, t.x), maxi(hi.y, t.y))
+		var chunk: int = _floor[t]
+		var piece: String = floors[_rng.randi() % floors.size()]
+		if chunk >= 0 and layout.chunks[chunk].role == "open":
+			piece = "floor_dirt_large_rocky" if _rng.randf() < 0.15 else "floor_dirt_large"
+		_piece(piece, tile_pos(t), 90.0 * (_rng.randi() % 4))
+		if piece in RUBBLE_FLOORS:  # decoration only, but nothing should spawn in it
+			_block(tile_pos(t), TILE * 0.8, TILE * 0.8)
+	# One slab under everything; walls keep everyone on the floor tiles.
+	var size := Vector3((hi.x - lo.x + 1) * TILE, 1.0, (hi.y - lo.y + 1) * TILE)
+	var mid := Vector3((lo.x + hi.x + 1) * TILE / 2.0, -0.5, (lo.y + hi.y + 1) * TILE / 2.0)
+	_box(size, mid)
+
+
+## Walls wherever floor meets empty space. North/west edges (far from the camera) get full walls,
+## south/east edges get low barriers so walls never hide the players. "open" chunks use barriers all round.
+func _build_level_walls(region: int) -> void:
+	var walls: Array = REGION_WALLS[region]
+	var corners := {}  # vertex (tile corner) -> true if a full wall touches it
+	for t: Vector2i in _floor:
+		var chunk: int = _floor[t]
+		var open_room: bool = chunk >= 0 and layout.chunks[chunk].role == "open"
+		var x0 := t.x * TILE
+		var z0 := t.y * TILE
+		if not _floor.has(t + Vector2i(0, -1)):  # north
+			var full := not open_room
+			_piece(walls[_rng.randi() % walls.size()] if full else "barrier", Vector3(x0 + TILE / 2, 0, z0), 0.0)
+			_box(Vector3(TILE, 4, 1), Vector3(x0 + TILE / 2, 2, z0))
+			corners[Vector2i(t.x, t.y)] = corners.get(Vector2i(t.x, t.y), false) or full
+			corners[Vector2i(t.x + 1, t.y)] = corners.get(Vector2i(t.x + 1, t.y), false) or full
+		if not _floor.has(t + Vector2i(-1, 0)):  # west
+			var full := not open_room
+			_piece(walls[_rng.randi() % walls.size()] if full else "barrier", Vector3(x0, 0, z0 + TILE / 2), 90.0)
+			_box(Vector3(1, 4, TILE), Vector3(x0, 2, z0 + TILE / 2))
+			corners[Vector2i(t.x, t.y)] = corners.get(Vector2i(t.x, t.y), false) or full
+			corners[Vector2i(t.x, t.y + 1)] = corners.get(Vector2i(t.x, t.y + 1), false) or full
+		if not _floor.has(t + Vector2i(0, 1)):  # south
+			_piece("barrier", Vector3(x0 + TILE / 2, 0, z0 + TILE), 0.0)
+			_box(Vector3(TILE, 4, 1), Vector3(x0 + TILE / 2, 2, z0 + TILE))
+			corners[Vector2i(t.x, t.y + 1)] = corners.get(Vector2i(t.x, t.y + 1), false)
+			corners[Vector2i(t.x + 1, t.y + 1)] = corners.get(Vector2i(t.x + 1, t.y + 1), false)
+		if not _floor.has(t + Vector2i(1, 0)):  # east
+			_piece("barrier", Vector3(x0 + TILE, 0, z0 + TILE / 2), 90.0)
+			_box(Vector3(1, 4, TILE), Vector3(x0 + TILE, 2, z0 + TILE / 2))
+			corners[Vector2i(t.x + 1, t.y)] = corners.get(Vector2i(t.x + 1, t.y), false)
+			corners[Vector2i(t.x + 1, t.y + 1)] = corners.get(Vector2i(t.x + 1, t.y + 1), false)
+	# Posts where wall runs meet or end (skips straight runs between two walls of the same line).
+	for v: Vector2i in corners:
+		var fl := [_floor.has(v + Vector2i(-1, -1)), _floor.has(v + Vector2i(0, -1)),
+			_floor.has(v + Vector2i(-1, 0)), _floor.has(v)]
+		var n: int = fl.count(true)
+		var straight: bool = (fl[0] == fl[1] and fl[2] == fl[3]) or (fl[0] == fl[2] and fl[1] == fl[3])
+		if n == 4 or (n == 2 and straight):
+			continue
+		_piece("pillar" if corners[v] else "barrier_column", Vector3(v.x * TILE, 0, v.y * TILE))
+
+
+## Room contents per role. Cover and pillars never go on the room's middle cross, so the
+## doorways (always on the centre lines) stay connected.
+func _furnish(c: Dictionary, region: int) -> void:
+	var r := rooms[c.id]
+	var centre := room_center(c.id)
+	var interior: Array[Vector2i] = []
+	for x in range(r.position.x + 1, r.end.x - 1):
+		for y in range(r.position.y + 1, r.end.y - 1):
+			var t := Vector2i(x, y)
+			var mid := r.position + r.size / 2
+			if x == mid.x or x == mid.x - 1 or y == mid.y or y == mid.y - 1:
+				continue
+			interior.append(t)
+	_shuffle(interior)
+	match c.role:
+		"arena", "boss", "finalboss", "hiddenboss":
+			var count := 4 if c.role != "arena" else 2 + _rng.randi() % 3
+			for i in mini(count, interior.size()):
+				var t := interior[i]
+				_piece("pillar_decorated" if c.role != "arena" or _rng.randf() < 0.3 else "pillar", tile_pos(t))
+				_box(Vector3(1.5, 4, 1.5), tile_pos(t) + Vector3(0, 2, 0))
+				_solid[t] = true
+		"ambush":
+			var cover := ["crates_stacked", "barrel_large", "box_stacked", "barrel_small_stack", "table_long_broken"]
+			for i in mini(3 + _rng.randi() % 2, interior.size()):
+				var t := interior[i]
+				_piece(cover[_rng.randi() % cover.size()], tile_pos(t), _rng.randf_range(0, 360))
+				_box(Vector3(2.2, 2, 2.2), tile_pos(t) + Vector3(0, 1, 0))
+				_solid[t] = true
+		"open":
+			for i in mini(2, interior.size()):
+				_piece("rubble_large" if i == 0 else "rubble_half", tile_pos(interior[i]), _rng.randf_range(0, 360))
+				_block(tile_pos(interior[i]), 2.5, 2.5)
+		"entry":
+			_piece(REGION_BANNERS[region], Vector3(centre.x - 6.0, 0, r.position.y * TILE + 0.1))
+			_piece("barrel_small_stack", Vector3(r.position.x * TILE + 1.4, 0, r.position.y * TILE + 1.4))
+			_block(Vector3(r.position.x * TILE + 1.4, 0, r.position.y * TILE + 1.4), 1.6, 1.6)
+		"checkpoint":
+			_piece("banner_shield_white", Vector3(centre.x - 6.0, 0, r.position.y * TILE + 0.1))
+			_piece("candle_triple", centre + Vector3(-3.0, 0, -3.0))
+			_label(centre + Vector3(0, 2.6, -3.0), "Checkpoint", Color(0.7, 0.9, 1.0))
+		"loot", "secret":
+			var chest_pos := Vector3(centre.x + 5.0, 0, r.position.y * TILE + 1.8)
+			_piece("chest_gold" if c.role == "secret" else "chest", chest_pos)
+			_box(Vector3(1.6, 1.2, 1.2), chest_pos + Vector3(0, 0.6, 0))
+			_piece("coin_stack_large", chest_pos + Vector3(-1.6, 0, 0.4))
+		"shrine":
+			_piece("column", centre + Vector3(0, 0, -2.5))
+			_box(Vector3(1.4, 4, 1.4), centre + Vector3(0, 2, -2.5))
+			_piece("candle_lit", centre + Vector3(-1.2, 0, -2.0))
+			_piece("candle_lit", centre + Vector3(1.2, 0, -2.0))
+			_label(centre + Vector3(0, 3.2, -2.5), "Shrine", Color(0.8, 0.7, 1.0))
+		"corridor":
+			var props := ["barrel_large", "box_large", "crates_stacked"]
+			var p := Vector3(r.position.x * TILE + 1.4, 0, r.end.y * TILE - 1.6)
+			_piece(props[_rng.randi() % props.size()], p, _rng.randf_range(0, 360))
+			_box(Vector3(1.6, 2, 1.6), p + Vector3(0, 1, 0))
+	if c.role in ["boss", "finalboss", "hiddenboss"]:
+		for dx in [-10.0, 10.0]:
+			_piece(REGION_BANNERS[region], Vector3(centre.x + dx, 0, r.position.y * TILE + 0.1))
+	# Two torches on the room's north wall (only where a full wall stands).
+	if c.role != "open":
+		var spots: Array[int] = []
+		for x in range(r.position.x, r.end.x):
+			if not _floor.has(Vector2i(x, r.position.y - 1)):
+				spots.append(x)
+		_shuffle(spots)
+		for i in mini(2, spots.size()):
+			_torch(Vector3((spots[i] + 0.5) * TILE, 2.2, r.position.y * TILE + 0.5), 0.0)
+	else:
+		var glow := OmniLight3D.new()
+		glow.light_color = Color(0.75, 0.8, 1.0)
+		glow.light_energy = 1.2
+		glow.omni_range = 18.0
+		glow.position = centre + Vector3(0, 6, 0)
+		add_child(glow)
+	if c.main and c.id == _last_main():
+		_build_exit(centre + Vector3(0, 0, 2.0))
+
+
+func _build_exit(pos: Vector3) -> void:
+	exit_marker = Node3D.new()
+	exit_marker.position = pos
+	add_child(exit_marker)
+	var ring := MeshInstance3D.new()
+	var mesh := TorusMesh.new()
+	mesh.inner_radius = 1.3
+	mesh.outer_radius = 1.6
+	ring.mesh = mesh
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.85, 0.4)
+	ring.material_override = mat
+	ring.position.y = 0.1
+	exit_marker.add_child(ring)
+	var light := OmniLight3D.new()
+	light.light_color = Color(1.0, 0.8, 0.4)
+	light.light_energy = 2.5
+	light.omni_range = 7.0
+	light.position.y = 1.5
+	exit_marker.add_child(light)
+	var label := Label3D.new()
+	label.text = "Exit"
+	label.font_size = 64
+	label.pixel_size = 0.012
+	label.outline_size = 14
+	label.modulate = Color(1.0, 0.85, 0.45)
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position.y = 2.4
+	exit_marker.add_child(label)
+	exit_marker.visible = false
+
+
+func _label(pos: Vector3, text: String, color: Color) -> void:
+	var label := Label3D.new()
+	label.text = text
+	label.font_size = 48
+	label.pixel_size = 0.012
+	label.outline_size = 12
+	label.modulate = color
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.position = pos
+	add_child(label)
+
+
+func _build_astar() -> void:
+	var lo := Vector2i(1 << 20, 1 << 20)
+	var hi := -lo
+	for t: Vector2i in _floor:
+		lo = Vector2i(mini(lo.x, t.x), mini(lo.y, t.y))
+		hi = Vector2i(maxi(hi.x, t.x), maxi(hi.y, t.y))
+	_astar = AStarGrid2D.new()
+	_astar.region = Rect2i(lo - Vector2i.ONE, hi - lo + Vector2i(3, 3))
+	_astar.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
+	_astar.update()
+	for x in range(_astar.region.position.x, _astar.region.end.x):
+		for y in range(_astar.region.position.y, _astar.region.end.y):
+			var t := Vector2i(x, y)
+			if not _floor.has(t) or _solid.has(t):
+				_astar.set_point_solid(t, true)
+
+
+## Deterministic shuffle (Array.shuffle uses the global RNG, which differs between peers).
+func _shuffle(a: Array) -> void:
+	for i in range(a.size() - 1, 0, -1):
+		var j := _rng.randi() % (i + 1)
+		var tmp = a[i]
+		a[i] = a[j]
+		a[j] = tmp
+
+
+## Path length in tiles between two chunks' room centres (-1 if unreachable). Used by tools/campaign_test.gd.
+func path_tiles(a: int, b: int) -> int:
+	var ta := tile_of(room_center(a))
+	var tb := tile_of(room_center(b))
+	if _astar.is_point_solid(ta) or _astar.is_point_solid(tb):
+		return -1
+	return _astar.get_id_path(ta, tb).size() - 1

@@ -1,9 +1,10 @@
 extends Node3D
-## Game flow: main menu -> tavern lobby -> level (practice room for now) -> back to the tavern.
-## Everyone walks around the tavern; the host picks a level at the war table (E).
+## Game flow: main menu -> tavern lobby -> practice room, or campaign: kingdom map -> level -> map ... -> final boss.
+## Everyone walks around the tavern; the host picks at the war table (E). In the campaign the host picks
+## each site on the map (world_map.gd); combat sites are levels built from level_gen.gd by arena.gd.
 ## The host owns the lobby, the level choice, the level seed, enemy spawning and hit resolution.
 
-enum State { MENU, LOBBY, PRACTICE }
+enum State { MENU, LOBBY, PRACTICE, MAP, LEVEL }
 
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 const ENEMY_SCENE := preload("res://scenes/enemy.tscn")
@@ -14,6 +15,12 @@ const WAVE_DELAY := 3.0
 const WAR_TABLE_RANGE := 3.6
 const STAT_GRAPH_UI := preload("res://scripts/stat_graph_ui.gd")
 const CHARACTER_PREVIEW := preload("res://scripts/character_preview.gd")
+const WORLD_MAP := preload("res://scripts/world_map.gd")
+const LEVEL_GEN := preload("res://scripts/level_gen.gd")
+const WORLD_MAP_UI := preload("res://scripts/world_map_ui.gd")
+const EXIT_RANGE := 3.0
+const SITE_XP := {4: 40, 5: 30}          # supply cache / camp: XP to everyone, x region number
+const ROOM_XP := {"loot": 20, "secret": 35, "shrine": 60}  # entering these rooms, x region number
 enum XpMode {WEIGHTED, SHARED}
 
 @onready var arena: Node3D = $Arena
@@ -32,6 +39,16 @@ var xp_mode := XpMode.WEIGHTED  # host setting, synced to everyone
 var ui_open := false            # a full-screen panel is open: players ignore gameplay input
 var _projectiles: Node3D        # every peer: flying arrows / missiles (see projectile.gd)
 var _projectile_ids := 0        # host: next projectile id
+
+# Campaign run (same on every peer; the host decides and broadcasts)
+var run_seed := 0
+var run_visited: Array = []     # site ids in the order the party visited them
+var run_current := 0            # site the party stands on (a mystery site never becomes current)
+var site_id := -1               # site whose level is being played
+var level_layout: Dictionary = {}
+var exit_open := false
+var _chunk_triggered := {}      # host: chunk index -> true once players walked in and enemies spawned
+var _chunk_enemies := {}        # host: chunk index -> enemy nodes spawned there
 
 # UI (built in code to keep scenes small)
 var _menu: Control
@@ -57,6 +74,7 @@ var _xp_label: Label
 var _toast: Label
 var _graph: Control
 var _xp_mode_btn: OptionButton
+var _map_ui: Control
 
 
 func _ready() -> void:
@@ -82,6 +100,10 @@ func _parse_command_line() -> void:
 			Net.host_game("Host")
 			if "--practice" in args:
 				_start_practice()
+			elif "--campaign" in args or "--level" in args:
+				_start_campaign()
+				if "--level" in args:  # straight into the first site's level
+					_travel(WORLD_MAP.reachable(_map_ui.map, 0, [0])[0])
 		elif arg.begins_with("--join="):
 			Net.join_game(arg.get_slice("=", 1), "Guest")
 
@@ -102,6 +124,11 @@ func _on_peer_connected(id: int) -> void:
 		return
 	if state == State.PRACTICE:
 		_enter_practice.rpc_id(id, level_seed, wave)
+	elif state == State.MAP:
+		_enter_map.rpc_id(id, run_seed, run_visited, run_current)
+	elif state == State.LEVEL:
+		_enter_level.rpc_id(id, run_seed, run_visited, run_current, site_id)
+		_set_exit.rpc_id(id, exit_open)
 	else:
 		_enter_lobby.rpc_id(id)
 	_set_xp_mode.rpc_id(id, xp_mode)
@@ -146,6 +173,7 @@ func _enter_lobby() -> void:
 	_hud_label.visible = false
 	_back_btn.visible = false
 	_levels.visible = false
+	_map_ui.visible = false
 	_lobby.visible = true
 	_xp_mode_btn.disabled = not multiplayer.is_server()
 	_lobby_info.text = ("Hosting on port %d. Friends join with your IP." % Net.PORT) if multiplayer.is_server() else "Connected to the host."
@@ -168,7 +196,7 @@ func _refresh_lobby_list() -> void:
 
 
 func _back_to_lobby() -> void:
-	if not multiplayer.is_server() or state != State.PRACTICE:
+	if not multiplayer.is_server() or state in [State.MENU, State.LOBBY]:
 		return
 	_clear_actors()
 	wave = 0
@@ -223,13 +251,19 @@ func _enter_practice(seed_value: int, wave_number: int) -> void:
 	level_seed = seed_value
 	wave = wave_number
 	arena.build(seed_value)
+	_show_level_hud()
+
+
+func _show_level_hud() -> void:
 	_menu.visible = false
 	_lobby.visible = false
 	_levels.visible = false
+	_map_ui.visible = false
 	_prompt.visible = false
 	_hud.visible = true
 	_hud_label.visible = true
 	_back_btn.visible = multiplayer.is_server()
+	_back_btn.text = "Retreat to the map (Esc)" if state == State.LEVEL else "Back to lobby (Esc)"
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -271,7 +305,14 @@ func _next_wave() -> void:
 		i += 1
 
 
+func _in_combat() -> bool:
+	return state == State.PRACTICE or state == State.LEVEL
+
+
 func _physics_process(_delta: float) -> void:
+	if multiplayer.is_server() and state == State.LEVEL:
+		_level_tick()
+		return
 	if not multiplayer.is_server() or state != State.PRACTICE or _wave_pending:
 		return
 	var alive := enemies.get_children().filter(func(e: Node) -> bool: return not e.is_dying())
@@ -288,7 +329,7 @@ func _physics_process(_delta: float) -> void:
 ## at the moment the weapon passes its angle (see SWINGS in player.gd).
 @rpc("any_peer", "call_local", "reliable")
 func request_melee(origin: Vector3, facing: Vector3, damage: int, swing: int = 0) -> void:
-	if not multiplayer.is_server() or state != State.PRACTICE:
+	if not multiplayer.is_server() or not _in_combat():
 		return
 	swing = clampi(swing, 0, PLAYER_SCRIPT.SWINGS.size() - 1)
 	var spec: Dictionary = PLAYER_SCRIPT.SWINGS[swing]
@@ -322,7 +363,7 @@ func _sender() -> int:
 ## Barbarian whirlwind tick: everything within `radius` of `center` takes `damage`.
 @rpc("any_peer", "call_local", "reliable")
 func request_area(center: Vector3, radius: float, damage: int) -> void:
-	if not multiplayer.is_server() or state != State.PRACTICE:
+	if not multiplayer.is_server() or not _in_combat():
 		return
 	var attacker := _sender()
 	for e in enemies.get_children():
@@ -335,7 +376,7 @@ func request_area(center: Vector3, radius: float, damage: int) -> void:
 ## Rogue dash from -> to over `duration` s: every enemy within `width` of the line is hit as the rogue passes it.
 @rpc("any_peer", "call_local", "reliable")
 func request_dash(from: Vector3, to: Vector3, width: float, damage: int, duration: float) -> void:
-	if not multiplayer.is_server() or state != State.PRACTICE:
+	if not multiplayer.is_server() or not _in_combat():
 		return
 	var attacker := _sender()
 	var seg := Vector2(to.x - from.x, to.z - from.z)
@@ -354,7 +395,7 @@ func request_dash(from: Vector3, to: Vector3, width: float, damage: int, duratio
 ## Knight parry: stun the enemy that was parried (by node name, the same on every peer).
 @rpc("any_peer", "call_local", "reliable")
 func request_stun(enemy_name: String, duration: float) -> void:
-	if not multiplayer.is_server() or state != State.PRACTICE:
+	if not multiplayer.is_server() or not _in_combat():
 		return
 	var e := enemies.get_node_or_null(NodePath(enemy_name))
 	if e and not e.is_dying():
@@ -364,7 +405,7 @@ func request_stun(enemy_name: String, duration: float) -> void:
 ## A player fires an arrow or missile: the host gives it an id and spawns it on every peer.
 @rpc("any_peer", "call_local", "reliable")
 func request_projectile(kind: int, origin: Vector3, dir: Vector3, damage: int) -> void:
-	if not multiplayer.is_server() or state != State.PRACTICE:
+	if not multiplayer.is_server() or not _in_combat():
 		return
 	_projectile_ids += 1
 	_spawn_projectile.rpc(_projectile_ids, clampi(kind, 0, 2), origin, dir, damage, _sender())
@@ -488,9 +529,14 @@ func _process(_delta: float) -> void:
 		_mana_bar.max_value = me.max_mana
 		_mana_bar.value = me.mana
 		_ability_label.text = me.ability_status()
-	ui_open = _graph.visible
+	ui_open = _graph.visible or state == State.MAP
 	if state == State.LOBBY:
 		_update_war_table_prompt(me)
+		return
+	if state == State.MAP:
+		return
+	if state == State.LEVEL:
+		_update_level_hud(me)
 		return
 	var role := "Host" if multiplayer.is_server() else "Guest"
 	_hud_label.text = "Practice room  ·  %s  ·  Wave %d  ·  Players %d  ·  Enemies %d  ·  Seed %d" % [
@@ -518,8 +564,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			_levels.visible = false
 		elif state == State.PRACTICE and multiplayer.is_server():
 			_back_to_lobby()
+		elif state == State.LEVEL and multiplayer.is_server():
+			_retreat()
 	elif event.is_action_pressed("interact") and state == State.LOBBY and _prompt.visible and multiplayer.is_server():
 		_levels.visible = true
+	elif event.is_action_pressed("interact") and state == State.LEVEL and _prompt.visible and multiplayer.is_server() and exit_open:
+		_complete_site(site_id)
 
 
 # ---------------------------------------------------------------- UI
@@ -609,8 +659,7 @@ func _build_ui() -> void:
 	pick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	lv.add_child(pick)
 	_button(lv, "Practice room  (test arena, endless waves)", _start_practice)
-	var campaign := _button(lv, "Campaign: The Fallen Kingdom  (coming soon)", func() -> void: pass)
-	campaign.disabled = true
+	_button(lv, "Campaign: The Fallen Kingdom  (new run, kingdom map)", _start_campaign)
 	_button(lv, "Close (Esc)", func() -> void: _levels.visible = false)
 
 	# Interaction prompt (bottom centre)
@@ -674,7 +723,11 @@ func _build_ui() -> void:
 	_back_btn = Button.new()
 	_back_btn.text = "Back to lobby (Esc)"
 	_back_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	_back_btn.pressed.connect(_back_to_lobby)
+	_back_btn.pressed.connect(func() -> void:
+		if state == State.LEVEL:
+			_retreat()
+		else:
+			_back_to_lobby())
 	_hud.add_child(_back_btn)
 
 	# Level-up toast (top centre)
@@ -688,6 +741,14 @@ func _build_ui() -> void:
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_toast.offset_top = 60
 	layer.add_child(_toast)
+
+	# Campaign map (full screen while choosing the next site)
+	_map_ui = WORLD_MAP_UI.new()
+	_map_ui.visible = false
+	_map_ui.travel_requested.connect(_travel)
+	_map_ui.abandon_requested.connect(_back_to_lobby)
+	layer.add_child(_map_ui)
+	layer.move_child(_toast, -1)
 
 	# Stat graph screen (Tab)
 	_graph = STAT_GRAPH_UI.new()
@@ -740,3 +801,232 @@ func _line(parent: Node, placeholder: String, value: String) -> LineEdit:
 	e.text = value
 	parent.add_child(e)
 	return e
+
+
+# ---------------------------------------------------------------- campaign (kingdom map + levels)
+
+## Host: start a new run. Everyone sees the map; the party stands on the start banner.
+func _start_campaign() -> void:
+	if not multiplayer.is_server():
+		return
+	run_seed = randi()
+	run_visited = [0]
+	run_current = 0
+	_open_map()
+
+
+## Host: back to the map screen (after a site, a retreat or a new run). Players wait in the tavern behind it.
+func _open_map() -> void:
+	_clear_actors()
+	_enter_map.rpc(run_seed, run_visited, run_current)
+	_respawn_party()
+
+
+@rpc("authority", "call_local", "reliable")
+func _enter_map(seed_value: int, visited: Array, current: int) -> void:
+	state = State.MAP
+	_level_run += 1
+	_clear_projectiles()
+	run_seed = seed_value
+	run_visited = visited
+	run_current = current
+	site_id = -1
+	arena.build_tavern()
+	_menu.visible = false
+	_lobby.visible = false
+	_levels.visible = false
+	_prompt.visible = false
+	_hud.visible = true
+	_hud_label.visible = false
+	_back_btn.visible = false
+	_map_ui.visible = true
+	_map_ui.show_run(run_seed, run_visited, run_current, multiplayer.is_server(), maxi(lobby_names.size(), 1))
+
+
+## Host: the party travels to a site picked on the map.
+func _travel(id: int) -> void:
+	if not multiplayer.is_server() or state != State.MAP:
+		return
+	var map: Dictionary = _map_ui.map
+	if not (id in WORLD_MAP.reachable(map, run_current, run_visited)):
+		return
+	var node: Dictionary = map.nodes[id]
+	var kind := WORLD_MAP.level_kind(node.type)
+	if kind >= 0:
+		_start_level(id)
+		return
+	# Non-combat sites (placeholders until events, merchants and camps are designed).
+	var region_n: int = node.region + 1
+	match node.type:
+		WORLD_MAP.Site.CACHE:
+			_party_xp(SITE_XP[WORLD_MAP.Site.CACHE] * region_n)
+			_announce.rpc("Supply cache: +%d XP for everyone" % (SITE_XP[WORLD_MAP.Site.CACHE] * region_n))
+		WORLD_MAP.Site.CAMP:
+			_party_xp(SITE_XP[WORLD_MAP.Site.CAMP] * region_n)
+			_announce.rpc("The party rests at camp: +%d XP for everyone" % (SITE_XP[WORLD_MAP.Site.CAMP] * region_n))
+		WORLD_MAP.Site.SHOP:
+			_announce.rpc("A merchant (shops come later)")
+		_:
+			_announce.rpc("An event on the road (events come later)")
+	_complete_site(id)
+
+
+## Host: build a site's level on every peer and drop the party at its entry.
+func _start_level(id: int) -> void:
+	_clear_actors()
+	_chunk_triggered.clear()
+	_chunk_enemies.clear()
+	_enter_level.rpc(run_seed, run_visited, run_current, id)
+	_set_exit.rpc(false)
+	_respawn_party()
+
+
+@rpc("authority", "call_local", "reliable")
+func _enter_level(seed_value: int, visited: Array, current: int, id: int) -> void:
+	state = State.LEVEL
+	_level_run += 1
+	_clear_projectiles()
+	run_seed = seed_value
+	run_visited = visited
+	run_current = current
+	site_id = id
+	if _map_ui.map.is_empty() or _map_ui.run_seed != seed_value:
+		_map_ui.show_run(seed_value, visited, current, multiplayer.is_server(), 1)
+	var node: Dictionary = _map_ui.map.nodes[id]
+	var site_seed := WORLD_MAP.site_seed(seed_value, id)
+	level_layout = LEVEL_GEN.generate(site_seed, WORLD_MAP.level_kind(node.type), node.region)
+	level_seed = site_seed
+	arena.build_level(level_layout, site_seed)
+	_show_level_hud()
+
+
+## Host -> everyone: the level's exit is open (shown as a glowing ring in the last room).
+@rpc("authority", "call_local", "reliable")
+func _set_exit(open: bool) -> void:
+	exit_open = open
+	arena.set_exit_open(open)
+
+
+## Host: per frame in a level. Players walking into a room wake its enemies (threat budget),
+## checkpoints move the respawn point, boss rooms open the exit when cleared.
+func _level_tick() -> void:
+	var party := players.get_children()
+	for c in level_layout.chunks:
+		var i: int = c.id
+		if _chunk_triggered.has(i):
+			continue
+		var inside: Array = []
+		for p in party:
+			if not p.is_dead() and arena.room_at(p.global_position) == i:
+				inside.append(p.global_position)
+		if inside.is_empty():
+			continue
+		_chunk_triggered[i] = true
+		_spawn_chunk(c, inside)
+		if c.role == "checkpoint":
+			for p in party:
+				p.set_respawn.rpc_id(p.name.to_int(), arena.room_center(i))
+			_announce.rpc("Checkpoint reached")
+		if ROOM_XP.has(c.role):
+			var xp: int = ROOM_XP[c.role] * (level_layout.region + 1)
+			_party_xp(xp)
+			_announce.rpc("%s: +%d XP for everyone" % [c.name, xp])
+		if c.role in ["exit", "shrine"] and not exit_open:
+			_set_exit.rpc(true)
+	# Boss rooms: the exit opens once everything spawned there is dead.
+	if not exit_open and level_layout.end_role in LEVEL_GEN.BOSS_ROLES:
+		var last: int = arena._last_main()
+		if _chunk_triggered.has(last):
+			var alive: Array = _chunk_enemies.get(last, []).filter(func(e: Node) -> bool:
+				return is_instance_valid(e) and e.is_inside_tree() and not e.is_dying())
+			if alive.is_empty():
+				_set_exit.rpc(true)
+				_announce.rpc("%s defeated! The exit is open." % level_layout.chunks[last].name)
+
+
+## Host: spend a chunk's threat budget on skeletons (a champion first in boss rooms).
+func _spawn_chunk(c: Dictionary, away: Array) -> void:
+	var budget := LEVEL_GEN.threat_budget(c.threat, level_layout.region, players.get_child_count())
+	if budget < 2:
+		return
+	var points: Array[Vector3] = arena.room_spawn_points(c.id, away)
+	if points.is_empty():
+		points = arena.room_spawn_points(c.id, [], 0.0)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([level_seed, c.id, "spawn"])
+	var list: Array = []
+	var i := 0
+	while budget >= 2 and not points.is_empty():
+		var kind := rng.randi() % 3
+		if c.role in LEVEL_GEN.BOSS_ROLES and list.is_empty():
+			kind = ENEMY_SCRIPT.CHAMPION
+		var price: int = ENEMY_SCRIPT.cost(kind)
+		if price > budget:
+			kind = 0
+			price = 2
+		var p: Vector3 = points[rng.randi() % points.size()]
+		points.erase(p)
+		var e: Node3D = ENEMY_SCENE.instantiate()
+		e.kind = kind
+		e.position = arena.free_point_near(p, i, 0.9)
+		enemies.add_child(e, true)
+		list.append(e)
+		budget -= price
+		i += 1
+	_chunk_enemies[c.id] = list
+
+
+## Host: the party finished a site (level exit or a non-combat site).
+func _complete_site(id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	var node: Dictionary = _map_ui.map.nodes[id]
+	if not (id in run_visited):
+		run_visited.append(id)
+	if node.type != WORLD_MAP.Site.MYSTERY:  # mystery sites are dead ends: continue from where we came
+		run_current = id
+	if node.type == WORLD_MAP.Site.BOSS:
+		_announce.rpc("Castle Valdren falls. The kingdom is retaken!")
+		_clear_actors()
+		_enter_lobby.rpc()
+		_respawn_party()
+		return
+	_open_map()
+
+
+## Host: leave the level without clearing it (docs: retreat resets the level, run progress is kept).
+func _retreat() -> void:
+	if not multiplayer.is_server() or state != State.LEVEL:
+		return
+	_announce.rpc("The party retreats to the map")
+	_open_map()
+
+
+func _party_xp(xp: int) -> void:
+	for p in players.get_children():
+		p.gain_xp.rpc_id(p.name.to_int(), xp)
+
+
+## Host -> everyone: a short message at the top of the screen.
+@rpc("authority", "call_local", "reliable")
+func _announce(text: String) -> void:
+	_toast.text = text
+	_toast.modulate.a = 1.0
+	_toast.visible = true
+	var tw := _toast.create_tween()
+	tw.tween_interval(3.0)
+	tw.tween_property(_toast, "modulate:a", 0.0, 0.6)
+
+
+func _update_level_hud(me: Node3D) -> void:
+	if level_layout.is_empty() or site_id < 0:
+		return
+	var node: Dictionary = _map_ui.map.nodes[site_id]
+	var area: String = arena.chunk_name_at(me.global_position) if me else ""
+	_hud_label.text = "%s  ·  %s  ·  %s  ·  Enemies %d  ·  Players %d" % [
+		WORLD_MAP.REGIONS[node.region].name, LEVEL_GEN.KIND_NAMES[level_layout.kind],
+		area if area != "" else "on the road", enemies.get_child_count(), players.get_child_count()]
+	var near := exit_open and me != null and me.global_position.distance_to(arena.exit_marker.global_position) < EXIT_RANGE
+	_prompt.visible = near
+	if near:
+		_prompt.text = "[E]  Leave the level" if multiplayer.is_server() else "Waiting for the host at the exit"
