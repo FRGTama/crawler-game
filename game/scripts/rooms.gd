@@ -1,9 +1,12 @@
 extends Node
-## Campaign level rooms (host-driven, child "Rooms" of Main): players walking into a room wake it,
-## each room tracks the enemies it spawned, and a room's reward only comes once all of them are dead.
+## Campaign level areas ("rooms"; host-driven, child "Rooms" of Main): a living player standing on one of an
+## area's floor tiles (arena.room_at, tile membership: levels are open caves, areas flow into each other through
+## wide openings) wakes it, each area tracks the enemies it spawned, and its reward only comes once all of them
+## are dead. Spawns scale with main.run_turn (level_gen.threat_budget) and their RNG mixes in the turn, so a
+## level revisited later in the run (same layout, same seed) gets different mobs.
 ## Also owns the level's darkness: every room starts dark and lights up (torches and candles coming on one
 ## after another, arena.light_room()) on every peer when the party first walks in; each player carries a dim
-## lantern; the minimap (minimap.gd) shows explored tiles and cleared rooms.
+## lantern; the minimap (minimap.gd) shows explored tiles and cleared areas.
 ##
 ## Contract used by the other systems:
 ##   signal room_entered(c: Dictionary, inside: Array[Vector3])   host, first time a living player walks in
@@ -16,6 +19,7 @@ extends Node
 ##   reset()                every peer, from Main's _enter_* RPCs
 ##   sync_to(peer_id)       host, late joiner (lit and cleared rooms)
 ## Every peer: lit[i], cleared[i] (chunk -> true) and explored (Vector2i tile -> true) for the minimap.
+## No checkpoints any more: each level has one revive shrine area instead (level_gen / revive.gd).
 
 signal room_entered(c: Dictionary, inside: Array)
 signal room_cleared(c: Dictionary)
@@ -28,15 +32,16 @@ const LIGHT_UP_TIME := 1.0       # s: a room's lights come on one after another 
 const LANTERN_ENERGY := 0.9      # every player's personal light in levels
 const LANTERN_RANGE := 6.0
 const LANTERN_COLOR := Color(1.0, 0.74, 0.45)
-const EXPLORE_RADIUS := 6.0      # m: hallway tiles this close to any party member become explored
+const EXPLORE_RADIUS := 6.0      # m: floor tiles this close to any party member become explored (peeking into the next area)
 const EXPLORE_EVERY := 0.15      # s between exploration updates
 
 var main: Node
 var lit := {}          # every peer: chunk index -> true once its lights came on
 var cleared := {}      # every peer: chunk index -> true once cleared (host broadcasts)
-var explored := {}     # every peer: Vector2i tile -> true (whole room when lit, hallway tiles near players)
+var explored := {}     # every peer: Vector2i tile -> true (whole area when lit, tiles near players)
 var minimap: Control
 var _triggered := {}   # host: chunk index -> true once players walked in
+var difficulty := {}  # Host snapshots the party entering each area.
 var _enemies := {}     # host: chunk index -> enemy nodes spawned there
 var _cleared := {}     # host: chunk index -> true once its reward was given
 var _deferred := {}    # host: rooms whose clearing is driven elsewhere (challenge waves) until finish_room()
@@ -57,6 +62,7 @@ func _ready() -> void:
 
 func reset() -> void:
 	_triggered.clear()
+	difficulty.clear()
 	_enemies.clear()
 	_cleared.clear()
 	_deferred.clear()
@@ -83,6 +89,10 @@ func track(i: int, e: Node) -> void:
 	if not _enemies.has(i):
 		_enemies[i] = []
 	_enemies[i].append(e)
+
+
+func tracks_enemy(room: int, enemy: Node3D) -> bool:
+	return enemy in _enemies.get(room, [])
 
 
 func defer_clear(i: int) -> void:
@@ -125,10 +135,8 @@ func _light(i: int, from: Vector3, duration: float) -> void:
 		return
 	lit[i] = true
 	main.arena.light_room(i, from, duration)
-	var r: Rect2i = main.arena.rooms[i]
-	for x in range(r.position.x, r.end.x):
-		for y in range(r.position.y, r.end.y):
-			explored[Vector2i(x, y)] = true
+	for t: Vector2i in main.arena.room_tiles(i):
+		explored[t] = true
 
 
 ## Host -> everyone: room i is cleared (minimap / HUD).
@@ -148,7 +156,8 @@ func _process(delta: float) -> void:
 	_set_dark(level)
 	_update_lanterns(level)
 	if minimap:
-		minimap.visible = level and not main.ui_open
+		var only_map_open: bool = minimap.big and main.ui_blockers.size() == 1
+		minimap.visible = level and (not main.ui_open or only_map_open)
 	if not level:
 		return
 	_explore_t -= delta
@@ -157,7 +166,7 @@ func _process(delta: float) -> void:
 		_explore()
 
 
-## Every peer: hallway tiles near any party member become explored (positions are replicated).
+## Every peer: floor tiles near any party member become explored (positions are replicated).
 func _explore() -> void:
 	var arena: Node = main.arena
 	var reach := ceili(EXPLORE_RADIUS / arena.TILE)
@@ -167,7 +176,7 @@ func _explore() -> void:
 		for dx in range(-reach, reach + 1):
 			for dy in range(-reach, reach + 1):
 				var t := t0 + Vector2i(dx, dy)
-				if explored.has(t) or arena._floor.get(t, -2) != -1:
+				if explored.has(t) or not arena._floor.has(t):
 					continue
 				var c: Vector3 = arena.tile_pos(t)
 				# Distance from the player to the nearest point of the tile.
@@ -206,8 +215,8 @@ func _update_lanterns(level: bool) -> void:
 			l.omni_attenuation = 1.4
 			l.position = Vector3(0, 2.2, 0)
 			p.add_child(l)
-		elif l != null:
-			l.visible = level
+		if l != null:
+			l.visible = level and not main.imposter.lights_out()
 
 
 func _alive(p: Node) -> bool:
@@ -225,29 +234,30 @@ func host_tick() -> void:
 				_clear_room(i)
 			continue
 		var inside: Array = []
+		var level_sum := 0
 		for p in party:
 			if _alive(p) and main.arena.room_at(p.global_position) == i:
 				inside.append(p.global_position)
+				level_sum += maxi(1, p.level)
 		if inside.is_empty():
 			continue
 		_triggered[i] = true
+		var average_level := float(level_sum) / inside.size()
+		difficulty[i] = {"players": inside.size(), "level": average_level,
+			"budget": area_budget(c.threat, main.run_turn, inside.size(), average_level)}
 		_light_room.rpc(i, inside[0])
 		_on_entered(c, inside)
 
 
 func _on_entered(c: Dictionary, inside: Array) -> void:
 	var i: int = c.id
-	if c.role == "checkpoint":
-		for p in main.players.get_children():
-			p.set_respawn.rpc_id(p.name.to_int(), main.arena.room_center(i))
-		main._announce.rpc("Checkpoint reached")
 	room_entered.emit(c, inside)
 	if main.challenge.handles(c):
 		_deferred[i] = true
 		main.challenge.start(c, inside)
 	else:
 		spawn_chunk(c, inside)
-	# Entry, checkpoint and other empty rooms clear at once.
+	# Entry, revive shrine and other empty areas clear at once.
 	if not _deferred.has(i) and alive_in(i).is_empty():
 		_clear_room(i)
 
@@ -270,33 +280,53 @@ func _clear_room(i: int) -> void:
 	room_cleared.emit(c)
 
 
-## Host: spend a chunk's threat budget on skeletons (a champion first in boss rooms).
-func spawn_chunk(c: Dictionary, away: Array) -> void:
-	var budget: int = main.LEVEL_GEN.threat_budget(c.threat, main.level_layout.region, main.players.get_child_count())
+## Host: spend a chunk's threat budget (scaled by the run's turn) on skeletons (a champion first in boss areas).
+static func area_budget(base: int, turn: int, count: int, level: float) -> int:
+	var generator := preload("res://scripts/level_gen.gd")
+	return roundi(generator.threat_budget(base, turn, count) * (1.0 + 0.07 * maxf(0.0, level - 1.0)))
+
+
+func budget_for(c: Dictionary) -> int:
+	if difficulty.has(c.id):
+		return difficulty[c.id].budget
+	return area_budget(c.get("threat", 0), main.run_turn, main.players.get_child_count(), 1.0)
+
+
+func spawn_chunk(c: Dictionary, away: Array, override_budget := -1, leash := -1) -> void:
+	var turn: int = main.run_turn
+	var budget := budget_for(c) if override_budget < 0 else override_budget
 	if budget < 2:
 		return
 	var points: Array[Vector3] = main.arena.room_spawn_points(c.id, away)
 	if points.is_empty():
 		points = main.arena.room_spawn_points(c.id, [], 0.0)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([main.level_seed, c.id, "spawn"])
+	rng.seed = spawn_seed(main.level_seed, c.id, turn)
 	var n := 0
 	while budget >= 2 and not points.is_empty():
 		var kind := rng.randi() % 3
-		if c.role in main.LEVEL_GEN.BOSS_ROLES and n == 0:
+		if override_budget < 0 and c.role in main.LEVEL_GEN.BOSS_ROLES and n == 0:
 			kind = main.ENEMY_SCRIPT.CHAMPION
 		var price: int = main.ENEMY_SCRIPT.cost(kind)
-		if price > budget:
+		if price > budget and kind != main.ENEMY_SCRIPT.CHAMPION:
 			kind = 0
 			price = 2
 		var p: Vector3 = points[rng.randi() % points.size()]
 		points.erase(p)
-		# Elites outside challenge rooms: small chance from the second region on (challenge.gd ELITE_CHANCE_NORMAL).
+		# Elites outside challenge areas: small chance from turn ELITE_NORMAL_MIN_TURN on (challenge.gd).
 		var buffs: int = 0
 		if kind != main.ENEMY_SCRIPT.CHAMPION and main.challenge.has_method("roll_elite"):
-			buffs = main.challenge.roll_elite(rng, main.level_layout.region, main.run_visited)
+			buffs = main.challenge.roll_elite(rng, turn)
 		var e: Node3D = main.spawn_enemy(kind, main.arena.free_point_near(p, n, 0.9),
-			func(en: Node3D) -> void: en.elite = buffs)
-		track(c.id, e)
+			func(en: Node3D) -> void:
+				en.elite = buffs
+				en.leash_room = leash)
+		if override_budget < 0:
+			track(c.id, e)
 		budget -= price
 		n += 1
+
+
+## Spawn RNG seed for an area: same level, area and turn -> same mobs; a later visit (higher turn) rerolls them.
+static func spawn_seed(level_seed: int, i: int, turn: int) -> int:
+	return hash([level_seed, i, "spawn", turn])

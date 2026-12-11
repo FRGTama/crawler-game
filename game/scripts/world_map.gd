@@ -140,6 +140,22 @@ static func generate(seed_value: int, per_region := 4, forks := 1) -> Dictionary
 	return {"nodes": nodes, "edges": edges, "start": 0}
 
 
+## Spy runs have exactly one combat site in each region, connected in order. The banner is not a level.
+## Keep the campaign generator's RNG and placement unchanged.
+static func generate_for_mode(seed_value: int, mode := "campaign") -> Dictionary:
+	if mode != "spy":
+		return generate(seed_value)
+	var nodes: Array = [{"id": 0, "type": Site.START, "pos": REGIONS[0].entry,
+		"region": 0, "tier": -1, "place": "", "isle": false}]
+	var edges: Array = []
+	for ri in REGIONS.size():
+		var id := ri + 1
+		nodes.append({"id": id, "type": Site.BOSS if ri == 2 else Site.LEVEL,
+			"pos": REGIONS[ri].boss, "region": ri, "tier": 0, "place": REGIONS[ri].place, "isle": false})
+		edges.append({"from": id - 1, "to": id, "dashed": false})
+	return {"nodes": nodes, "edges": edges, "start": 0}
+
+
 ## Sites the party can travel to from `current`. A mystery site is a dead end: after it the
 ## party continues from the site it came from (main.gd keeps `current` on that site).
 static func reachable(map: Dictionary, current: int, visited: Array) -> Array[int]:

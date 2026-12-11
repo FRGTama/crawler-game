@@ -46,6 +46,15 @@ properties/11/replication_mode = 2
 properties/12/path = NodePath(".:has_feather")
 properties/12/spawn = true
 properties/12/replication_mode = 2
+properties/13/path = NodePath(".:has_purifier")
+properties/13/spawn = true
+properties/13/replication_mode = 2
+properties/14/path = NodePath(".:demon_damage_mult")
+properties/14/spawn = true
+properties/14/replication_mode = 2
+properties/15/path = NodePath(".:demon_claw_mult")
+properties/15/spawn = true
+properties/15/replication_mode = 2
 
 [node name="Player" type="CharacterBody3D"]
 collision_layer = 2

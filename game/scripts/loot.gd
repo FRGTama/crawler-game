@@ -8,6 +8,14 @@ extends Node
 ##   prompt(me) -> String, interact(me)     interaction (Main shows the prompt and calls interact on E)
 ##   is_ui_open() -> bool
 ##   reset(), sync_to(peer_id)
+##   forget_run(), sync_memory(peer_id)      run memory (below); Main wipes it at a new run and in the lobby
+##
+## Run memory: a site can be played again after the party ran away from it (same layout, new mobs). Every
+## chest has a key (site id + source + position rounded to 0.5 m; room chests sit on fixed spots) and every
+## peer remembers its opened / claimed state for the whole run (_memory survives reset()). When the host
+## spawns a chest whose key was opened or claimed on an earlier visit (an earlier run_turn) it spawns that
+## way: a one-time chest already opened, a per-player chest with the earlier claims (they can't pick again).
+## Elite chests drop where the elite died, so a new visit's elite chests are new chests.
 ##
 ## Flow: the host spawns a chest with _add_chest.rpc (late joiners get it from sync_to). A player presses E:
 ## interact() asks the host (_request_open, any_peer); the host checks distance (replicated player
@@ -39,6 +47,8 @@ var _next_id := 0               # host
 var _requesting := -1           # client: chest id we asked the host to open
 var _request_t := 0.0
 var _offers: Array = []         # client: [{chest, cards, source}] waiting for the picker
+var _presenting_level := false
+var _stats_minimized := false
 var _ui: Control
 var _hud: Control
 var _hud_gold: Label
@@ -49,6 +59,7 @@ var _clock := 0.0
 var _cache := {}
 var refused_count := 0          # tests: how many requests the host refused for us
 var offers_received := 0        # tests: card offers we got
+var _memory := {}               # this run, every peer (host is the truth): chest key -> {opened, claimed, turn}
 
 
 func _ready() -> void:
@@ -79,36 +90,78 @@ func reset() -> void:
 	_chests.clear()
 	_next_id = 0
 	_requesting = -1
-	# A card offer that is still open stays open: the chest was already claimed, the pick is ours to keep.
+	# Pending offers reopen in the next playable scene.
+	_close_picker()
 
 
 # ---------------------------------------------------------------- chests (host -> everyone)
 
-func spawn_chest(pos: Vector3, source: String, per_player := false, allowed := []) -> int:
+func spawn_chest(pos: Vector3, source: String, per_player := false, allowed := [], difficulty := 0, room := -1, fixed_relic := "") -> int:
 	if not multiplayer.is_server():
 		return -1
 	if not R.SOURCES.has(source):
 		source = "loot"
+	if room < 0 and main.state == main.State.LEVEL:
+		room = main.arena.room_at(pos)
 	var id := _next_id
 	_next_id += 1
-	_add_chest.rpc(id, pos, source, per_player, allowed, false, [])
+	var opened := false
+	var claimed: Array = []
+	var mem: Dictionary = _memory.get(chest_key(pos, source), {})
+	if not mem.is_empty() and mem.turn < main.run_turn:  # opened on an earlier visit to this site
+		opened = mem.opened
+		claimed = mem.claimed.duplicate()
+	_add_chest.rpc(id, pos, source, per_player, allowed, opened, claimed, room)
+	_chests[id].merge({"difficulty": difficulty, "fixed_relic": fixed_relic})
 	return id
+
+
+## The run-memory key of a chest in the current level ("" outside levels).
+func chest_key(pos: Vector3, source: String) -> String:
+	if main == null or main.state != main.State.LEVEL or main.site_id < 0:
+		return ""
+	return "%d:%s:%d:%d" % [main.site_id, source, roundi(pos.x * 2.0), roundi(pos.z * 2.0)]
+
+
+## Every peer: a new run (or the lobby): forget which chests were opened.
+func forget_run() -> void:
+	_memory.clear()
+	_offers.clear()
+	_stats_minimized = false
+	_close_picker()
+
+
+## Host: send the run memory to a late joiner (Main calls it on the map; sync_to does it in a level).
+func sync_memory(peer: int) -> void:
+	if multiplayer.is_server() and not _memory.is_empty():
+		_set_memory.rpc_id(peer, _memory)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _set_memory(memory: Dictionary) -> void:
+	_memory = memory
+
+
+## Tests: the remembered state of a chest key ({} if none).
+func remembered(key: String) -> Dictionary:
+	return _memory.get(key, {})
 
 
 func sync_to(peer: int) -> void:
 	if not multiplayer.is_server():
 		return
+	sync_memory(peer)
 	for id in _chests:
 		var c: Dictionary = _chests[id]
-		_add_chest.rpc_id(peer, id, c.pos, c.source, c.per_player, c.allowed, c.opened, c.claimed)
+		_add_chest.rpc_id(peer, id, c.pos, c.source, c.per_player, c.allowed, c.opened, c.claimed, c.room)
 
 
 @rpc("authority", "call_local", "reliable")
-func _add_chest(id: int, pos: Vector3, source: String, per_player: bool, allowed: Array, opened: bool, claimed: Array) -> void:
+func _add_chest(id: int, pos: Vector3, source: String, per_player: bool, allowed: Array, opened: bool, claimed: Array, room: int) -> void:
 	if _chests.has(id):
 		return
 	var c := {"id": id, "pos": pos, "source": source, "per_player": per_player, "allowed": allowed,
-		"opened": opened, "claimed": claimed}
+		"opened": opened, "claimed": claimed, "room": room, "key": chest_key(pos, source)}
 	_build_chest(c)
 	_chests[id] = c
 	if multiplayer.is_server():
@@ -123,6 +176,8 @@ func _set_state(id: int, opened: bool, claimed: Array) -> void:
 	var c: Dictionary = _chests[id]
 	c.opened = opened
 	c.claimed = claimed
+	if c.key != "":
+		_memory[c.key] = {"opened": opened, "claimed": claimed.duplicate(), "turn": main.run_turn}
 	_refresh_chest(c, true)
 
 
@@ -203,14 +258,22 @@ func chest_info(id: int) -> Dictionary:
 
 func _nearest(me: Node3D) -> Dictionary:
 	var best: Dictionary = {}
+	var available: Dictionary = {}
 	var best_d := RANGE
+	var available_d := RANGE
+	var peer := multiplayer.get_unique_id()
 	for id in _chests:
 		var c: Dictionary = _chests[id]
 		var d := Vector2(me.global_position.x - c.pos.x, me.global_position.z - c.pos.z).length()
 		if d <= best_d:
 			best_d = d
 			best = c
-	return best
+		var claimable: bool = not c.opened if not c.per_player else (
+			peer not in c.claimed and (c.allowed.is_empty() or peer in c.allowed))
+		if claimable and d <= available_d:
+			available_d = d
+			available = c
+	return available if not available.is_empty() else best
 
 
 func prompt(me: Node3D) -> String:
@@ -221,16 +284,16 @@ func prompt(me: Node3D) -> String:
 		return ""
 	var peer := multiplayer.get_unique_id()
 	if not c.per_player:
-		return "" if c.opened else "[E]  Open chest"
+		return "" if c.opened else "[%s]  Open chest" % Inputs.action_text("interact")
 	if not c.allowed.is_empty() and not (peer in c.allowed):
 		return "Only the challengers can claim this"
 	if peer in c.claimed:
 		return "You already claimed this"
-	return "[E]  Claim your reward"
+	return "[%s]  Claim your reward" % Inputs.action_text("interact")
 
 
 func interact(me: Node3D) -> void:
-	if prompt(me).begins_with("[E]"):
+	if prompt(me).begins_with("[%s]" % Inputs.action_text("interact")):
 		var c := _nearest(me)
 		_requesting = c.id
 		_request_t = REQUEST_TIMEOUT
@@ -258,7 +321,8 @@ func _request_open(id: int) -> void:
 	_set_state.rpc(id, c.opened, c.claimed)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([main.level_seed, id, peer])
-	var cards := R.roll(rng, c.source, int(main.level_layout.get("region", 0)))
+	var cards := R.roll(rng, c.source, int(main.level_layout.get("region", 0)), c.get("difficulty", 0), c.get("fixed_relic", ""))
+	main.imposter.trigger_chest(c, peer)
 	if peer == multiplayer.get_unique_id():
 		_offer(id, c.source, cards)
 	else:
@@ -312,21 +376,58 @@ func _offer(id: int, source: String, cards: Array) -> void:
 
 
 func _show_next_offer() -> void:
-	if _offers.is_empty() or is_ui_open():
+	if main.state not in [main.State.LEVEL, main.State.PRACTICE] or not main.ui_blockers.is_empty():
+		return
+	if _ui != null and _ui.is_open() and (not _ui.minimized or not _presenting_level or _offers.is_empty()):
+		return
+	var level_offer := Progress.next_level_choice()
+	if _offers.is_empty() and level_offer.is_empty():
 		return
 	if _ui == null:
 		_ui = REWARD_UI.new()
 		_ui.name = "RewardCards"
 		_ui.picked.connect(_on_picked)
+		_ui.minimized_changed.connect(_on_minimized)
 		main.ui_layer.add_child(_ui)
-	var o: Dictionary = _offers[0]
-	var heading := "%s: choose one" % LABELS.get(o.source, "Chest")
-	_ui.open(o.cards, heading)
+	_presenting_level = _offers.is_empty()
+	if _presenting_level:
+		_ui.open(level_offer.cards, "Level %d  ·  Choose a stat" % level_offer.level, true)
+		if _stats_minimized:
+			_ui.set_minimized(true)
+			return
+	else:
+		var offer: Dictionary = _offers.front()
+		_ui.open(offer.cards, "%s  ·  Choose a reward" % LABELS.get(offer.source, "Chest"), true)
 	main.ui_blockers["cards"] = true
+	main.ui_open = true
+
+
+func _close_picker() -> void:
+	if _ui != null:
+		_ui.close()
+	main.ui_blockers.erase("cards")
 
 
 func is_ui_open() -> bool:
-	return _ui != null and _ui.is_open()
+	return _ui != null and _ui.is_open() and not _ui.minimized
+
+
+func minimize_stat_choice() -> void:
+	if is_ui_open() and _presenting_level:
+		_ui.set_minimized(true)
+		_on_minimized(true)
+
+
+func _on_minimized(minimized: bool) -> void:
+	if minimized:
+		main.ui_blockers.erase("cards")
+	elif not main.ui_blockers.is_empty():
+		_ui.set_minimized(true)
+	else:
+		main.ui_blockers["cards"] = true
+	if _presenting_level:
+		_stats_minimized = _ui.minimized
+	main.ui_open = not main.ui_blockers.is_empty()
 
 
 ## The open card picker (tests).
@@ -335,9 +436,13 @@ func card_ui() -> Control:
 
 
 func _on_picked(card: Dictionary) -> void:
-	_offers.pop_front()
 	main.ui_blockers.erase("cards")
-	Progress.apply_card(card)
+	if _presenting_level:
+		if not Progress.choose_level_stat(card):
+			return
+	else:
+		_offers.pop_front()
+		Progress.apply_card(card)
 	main._announce("You took %s" % R.card_title(card))
 	if card.type == "relic" and R.RELICS[card.id].tier >= ANNOUNCE_TIER:
 		_announce_pick.rpc_id(1, card.id)
@@ -366,11 +471,13 @@ func _announce_pick(relic: String) -> void:
 
 
 ## Every peer: chests that still hold something for the local player (minimap.gd draws them).
-func chest_positions() -> Array:
+func chest_positions(visible_only := false) -> Array:
 	var me := multiplayer.get_unique_id()
 	var out: Array = []
 	for id in _chests:
 		var c: Dictionary = _chests[id]
+		if visible_only and not c.node.visible:
+			continue
 		if c.per_player:
 			if not (me in c.claimed) and (c.allowed.is_empty() or me in c.allowed):
 				out.append(c.pos)
@@ -385,15 +492,17 @@ func _on_room_cleared(c: Dictionary) -> void:
 	if not multiplayer.is_server():
 		return
 	var arena: Node = main.arena
-	var kind: int = main.level_layout.get("kind", 0)
 	match c.role:
-		"loot", "secret":
-			spawn_chest(arena.chest_spot(c.id), c.role)
+		"challenge":
+			return  # A successful challenge already grants its per-player chest.
 		"boss":
-			var src := "boss" if kind == main.LEVEL_GEN.Kind.FINAL_BOSS else "miniboss"
-			spawn_chest(_boss_spot(c.id), src)
+			spawn_chest(_boss_spot(c.id), "miniboss", false, [], main.rooms.budget_for(c), c.id)
 		"finalboss", "hiddenboss":
-			spawn_chest(_boss_spot(c.id), "boss")
+			spawn_chest(_boss_spot(c.id), "boss", false, [], main.rooms.budget_for(c), c.id)
+		_:
+			var source: String = "secret" if c.role == "secret" else "loot"
+			var fixed := "purifying_heart" if c.role == "reviveshrine" and main.lobby_mode == "spy" else ""
+			spawn_chest(arena.chest_spot(c.id), source, false, [], main.rooms.budget_for(c), c.id, fixed)
 
 
 ## A clear spot 3 m north of a boss room's centre (keeps it off the exit ring south of the centre).
@@ -453,6 +562,7 @@ func _process(delta: float) -> void:
 			c.label.position.y = 2.0 + sin(_clock * 2.0 + id) * 0.08
 	_regen(delta)
 	_update_hud()
+	_show_next_offer()
 
 
 ## Owner: relic HP regeneration (HP is an int, so fractions accumulate).
@@ -507,7 +617,8 @@ func _update_hud() -> void:
 	if _hud == null:
 		return
 	var main_hud: Control = main.get("_hud")
-	var show: bool = main_hud != null and main_hud.visible and main.state != main.State.MAP and main.state != main.State.MENU
+	var show: bool = (main_hud != null and main_hud.visible and main.state != main.State.MAP
+		and main.state != main.State.MENU and not main.ui_blockers.has("character_menu"))
 	_hud.visible = show
 	if not show or not _hud_dirty:
 		return
@@ -523,14 +634,14 @@ func _update_hud() -> void:
 		row.tooltip_text = "%s (%s)\n%s" % [r.name, R.TIER_NAMES[r.tier], r.desc]
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		var pip := ColorRect.new()
-		pip.color = R.TIER_COLORS[r.tier]
+		pip.color = Color("ad182a") if r.get("curse", false) else R.TIER_COLORS[r.tier]
 		pip.custom_minimum_size = Vector2(10, 10)
 		pip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		pip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(pip)
 		var l := Label.new()
 		l.text = r.name + ("  x%d" % counts[id] if counts[id] > 1 else "")
-		l.add_theme_color_override("font_color", R.TIER_COLORS[r.tier].lerp(Color.WHITE, 0.25))
+		l.add_theme_color_override("font_color", pip.color.lerp(Color.WHITE, 0.25))
 		l.add_theme_font_size_override("font_size", 15)
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		row.add_child(l)

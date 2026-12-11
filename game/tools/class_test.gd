@@ -1,6 +1,6 @@
 extends SceneTree
 ## Headless check of every class's attack and ability. Usage:
-## godot --headless -s res://tools/class_test.gd -- --class=N [--join]
+## godot --headless -s res://tools/class_test.gd -- --class=N [--upgrade]
 
 var main: Node
 var me: Node
@@ -36,6 +36,10 @@ func _run() -> void:
 	await _wait(1.5)
 	me = main.players.get_node("1")
 	_p("class %s spawned, mana %.0f/%.0f" % [me.CLASSES[me.cls()].name, me.mana, me.max_mana])
+	if "--upgrade" in args:
+		var passed := await _check_upgrade()
+		quit(0 if passed else 1)
+		return
 	# Stop enemies moving for a deterministic setup: put them in a row in front of the player.
 	var es: Array = main.enemies.get_children()
 	_p("enemies: %d" % es.size())
@@ -133,6 +137,51 @@ func _run() -> void:
 			_p("volley dealt %d" % (h - _enemy_hp()))
 	_p("done")
 	quit()
+
+
+func _check_upgrade() -> bool:
+	var progress: Node = root.get_node("Progress")
+	var hud: Control = main.ui_layer.get_node("AbilityHUD")
+	var old_power: float = me.ability_power()
+	var old_cost: float = me._block_mana()
+	var old_damage: float = me._block_damage_taken()
+	progress.add_xp(progress.xp_to_next(progress.level))
+	await _wait(0.1)
+	var visible_choice: bool = main.loot.is_ui_open()
+	if visible_choice:
+		main.loot.card_ui().pick(0)
+	var upgrade_offered: bool = hud.visible and hud._slots.all(func(slot: Control) -> bool: return slot._upgrade.visible) and progress.ability_points == 1
+	hud._slots[1]._upgrade.pressed.emit()
+	await _wait(0.1)
+	var spent: bool = progress.skill_rank(&"ability") == 1 and progress.ability_points == 0 and not hud._slots[1]._upgrade.visible
+	var improved := false
+	match me.cls():
+		me.Cls.KNIGHT:
+			improved = me._block_mana() < old_cost and me._block_damage_taken() < old_damage
+		me.Cls.MAGE:
+			me.fx_state = me.Fx.CHARGED
+			me._tick_charge(0.0, false, false)
+			improved = me._ability_cd < me.BIG_MISSILE_COOLDOWN and me._ability_cd > 0.0
+		_:
+			me._lock_t = 0.0
+			me._ability_cd = 0.0
+			me._use_ability()
+			var base: float = [0.0, me.WHIRL_COOLDOWN, 0.0, me.DASH_COOLDOWN, me.VOLLEY_COOLDOWN][me.cls()]
+			improved = me._ability_cd < base and me._ability_cd > 0.0
+	var ranked: bool = "Rank 1" in hud._slots[1]._key.text and me.ability_power() > old_power
+	var passed := visible_choice and upgrade_offered and spent and improved and ranked
+	_p("%s active ability upgrade (choice=%s, HUD=%s, spent=%s, stronger=%s, rank shown=%s)" % [
+		"PASS" if passed else "FAIL", visible_choice, upgrade_offered, spent, improved, ranked])
+	var old_attack: float = me.attack_power()
+	progress.add_xp(progress.xp_to_next(progress.level) - progress.xp)
+	await _wait(0.1)
+	hud._slots[0]._upgrade.pressed.emit()
+	await _wait(0.1)
+	var independent: bool = (progress.skill_rank(&"attack") == 1 and progress.skill_rank(&"dodge") == 0
+		and progress.skill_rank(&"ability") == 1 and progress.ability_points == 0 and hud._slots.size() == 2
+		and me.attack_power() > old_attack)
+	_p("%s attack and ability upgrade independently with Dodge hidden" % ("PASS" if independent else "FAIL"))
+	return passed and independent
 
 
 func _enemy_hp() -> int:

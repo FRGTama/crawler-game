@@ -73,6 +73,8 @@ var hp: int = 40:
 		hp = value
 		if took_damage and _health_bar and hp < max_hp:
 			_on_damaged()
+		if is_node_ready() and hp == 0:
+			_set_corpse()
 var anim_name: StringName = &"Spawn_Ground"
 var attack_seq: int = 0:  # replicated: restarts the swing and shows the impact zone on every peer
 	set(value):
@@ -85,6 +87,11 @@ var stunned := false:  # replicated: parried by a Knight; white flash + circling
 		stunned = value
 		if is_node_ready() and value != was:
 			_on_stun_changed()
+var consumed := false:
+	set(value):
+		consumed = value
+		if value and is_node_ready():
+			_show_remains()
 
 var _anim: AnimationPlayer
 var _model: Node3D
@@ -99,6 +106,7 @@ var _stars: Node3D
 var damage_by := {}  # host only: peer id -> damage dealt, for damage-weighted XP
 var _waypoint := Vector3.ZERO  # host, campaign levels: next point on the path to the target
 var _repath_t := 0.0
+var _pursuit_peer := -1
 var leash_room := -1  # host: challenge room this enemy belongs to (only targets players inside it while sealed)
 var _elite_fx: Node3D  # rings + lights, one per buff
 var _elite_lights: Array[OmniLight3D] = []
@@ -159,10 +167,35 @@ func _ready() -> void:
 	max_hp = _max_hp_for(kind, elite)
 	if multiplayer.is_server():
 		hp = max_hp
+	if hp <= 0:
+		_set_corpse()
+	if consumed:
+		_show_remains()
 
 
 func is_dying() -> bool:
-	return _dying
+	return _dying or hp <= 0
+
+
+func _set_corpse() -> void:
+	$CollisionShape3D.set_deferred("disabled", true)
+	_health_bar.hide()
+	if _elite_fx:
+		_elite_fx.hide()
+	set_process(false)
+
+
+func _show_remains() -> void:
+	if _model:
+		$Visual.remove_child(_model)
+		_model.queue_free()
+	var scene := preload("res://assets/kaykit/skeletons/Skeleton_Minion.glb")
+	_model = scene.instantiate()
+	$Visual.add_child(_model)
+	_anim = _model.find_child("AnimationPlayer", true, false)
+	if _anim and _anim.has_animation(&"Skeletons_Inactive_Floor_Pose"):
+		_anim.play(&"Skeletons_Inactive_Floor_Pose")
+	set_physics_process(false)
 
 
 func _build_model() -> void:
@@ -307,7 +340,12 @@ func _think(delta: float) -> void:
 	var arena: Node = get_tree().current_scene.get("arena")
 	var in_level: bool = arena != null and arena.is_level()
 	var target := _nearest_player(AGGRO_RANGE if in_level else INF, arena if in_level else null)
+	var target_peer := target.name.to_int() if target != null else -1
+	if target_peer != _pursuit_peer:
+		_pursuit_peer = target_peer
+		_repath_t = 0.0
 	if target == null:
+		velocity = Vector3.ZERO
 		anim_name = &"Idle"
 		return
 	var to: Vector3 = target.global_position - global_position
@@ -346,8 +384,9 @@ func _attack() -> void:
 		return
 	var forward := Vector3(sin(rotation.y), 0.0, cos(rotation.y))
 	var reach := attack_reach()
+	var demon := _berserk_peer()
 	for p in get_tree().get_nodes_in_group("players"):
-		if p.hp <= 0:
+		if not _attackable(p, demon):
 			continue
 		var d: Vector3 = p.global_position - global_position
 		d.y = 0.0
@@ -364,8 +403,9 @@ func _nearest_player(max_dist := INF, arena: Node = null) -> Node3D:
 	if leash_room >= 0 and arena != null:
 		var ch = get_tree().current_scene.get("challenge")
 		leashed = ch != null and ch.is_sealed(leash_room)
+	var demon := _berserk_peer()
 	for p in get_tree().get_nodes_in_group("players"):
-		if p.hp <= 0:
+		if not _attackable(p, demon):
 			continue
 		if leashed and arena.room_at(p.global_position) != leash_room:
 			continue
@@ -374,6 +414,15 @@ func _nearest_player(max_dist := INF, arena: Node = null) -> Node3D:
 			best_d = d
 			best = p
 	return best
+
+
+func _berserk_peer() -> int:
+	var imposter: Node = get_tree().current_scene.get("imposter")
+	return imposter.demon_peer if imposter != null else -1
+
+
+func _attackable(player: Node3D, demon: int) -> bool:
+	return not player.is_dead() and player.name.to_int() != demon
 
 
 ## Host only. Called by Main when a player's swing connects.
@@ -392,7 +441,8 @@ func apply_damage(amount: int, attacker: int = 0) -> void:
 			main.on_enemy_died(self)
 		main.award_xp(xp_reward(), damage_by)
 		anim_name = &"Death_A"
-		$CollisionShape3D.set_deferred("disabled", true)
+		if main.lobby_mode == "spy" and main.state == main.State.LEVEL:
+			return
 		await get_tree().create_timer(1.6).timeout
 		if is_inside_tree():
 			queue_free()

@@ -1,17 +1,21 @@
 extends CharacterBody3D
 ## Player: isometric movement, dodge roll, a class-specific auto attack (left click) and ability (right click).
 ## Classes: Knight, Barbarian, Mage, Rogue, Archer (picked in the main menu). See CLASSES and the class sections below.
-## Stats come from the local Progress autoload (level, stat graph) and are applied on the owner.
+## Stats and class-ability upgrades come from the local Progress autoload.
 ## Each peer owns and simulates its own player (prototype: client-authoritative movement).
 ## The host resolves hits on enemies (main.gd); enemies damage players through receive_damage().
 
 const FX := preload("res://scripts/combat_fx.gd")
+const DEMON_MODEL := preload("res://scripts/demon_model.gd")
+const CLAW_ANIM := &"1H_Melee_Attack_Slice_Horizontal"
+const TAIL_ANIM := &"2H_Melee_Attack_Spin"
 
 enum Cls { KNIGHT, BARBARIAN, MAGE, ROGUE, ARCHER }
 ## Replicated visual state of the current ability, so every peer draws the same effect.
 enum Fx { NONE, CHARGING, CHARGED, DASH, SPIN }
 
 const SPEED := 6.0
+const DEMON_RUN_MULTIPLIER := 1.2
 const DODGE_SPEED := 12.0     # dodge distance = speed x time = 2.4 m
 const DODGE_TIME := 0.2
 const DODGE_COOLDOWN := 0.8
@@ -19,9 +23,10 @@ const HIT_STUN := 0.3
 const MAX_HP := 100           # base; the real max comes from Progress.stats().hp
 const RESPAWN_TIME := 3.0     # practice room only; in campaign levels players are downed instead (revive.gd)
 const CRIT_MULT := 1.5
+const COMBAT_INPUTS: Array[StringName] = [&"attack", &"ability", &"dodge"]
 
 ## Downed / revive (rules and timings in revive.gd). down_state is replicated so every peer shows the body.
-enum Down { UP, DOWNED, SKELETON }
+enum Down { UP, DOWNED, SKELETON, CORPSE }
 const REVIVE := preload("res://scripts/revive.gd")
 const REVIVE_INVULN := 1.5     # seconds of invulnerability after getting up
 const STANDUP_SPEED := 2.0     # Lie_StandUp playback speed (2.33 s animation)
@@ -51,7 +56,7 @@ const WEAPON_PARTS := ["1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "
 	"1H_Sword", "2H_Sword", "1H_Axe_Offhand", "Barbarian_Round_Shield", "1H_Axe", "2H_Axe", "Mug",
 	"Spellbook", "Spellbook_open", "1H_Wand", "2H_Staff", "Knife_Offhand", "Knife", "1H_Crossbow",
 	"2H_Crossbow", "Throwable"]
-const LOOPING := [&"Idle", &"Running_A", &"Blocking", &"Spellcasting", &"2H_Melee_Attack_Spinning", &"2H_Melee_Idle"]
+const LOOPING := [&"Idle", &"Running_A", &"Blocking", &"Spellcasting", &"2H_Melee_Attack_Spinning", &"2H_Melee_Idle", &"Unarmed_Idle"]
 
 ## Melee swings. curve: the weapon tip's angle (degrees, 0 = straight ahead, + = character's left) over
 ## animation time, sampled from the KayKit animations (tools/measure.gd). speed: playback speed; real time =
@@ -135,6 +140,21 @@ const VOLLEY_MANA := 20.0
 const VOLLEY_COOLDOWN := 5.0
 const VOLLEY_ATTACK_LOCK := 0.8  # auto attacks also wait this long after the volley
 
+const ATTACKS := [
+	["Sword Slash", "sword"],
+	["Axe Combo", "axe"],
+	["Magic Missile", "missile"],
+	["Knife Slash", "dagger"],
+	["Crossbow", "crossbow"],
+]
+const ABILITIES := [
+	["Block / Parry", "shield", "Hold to block. Time the guard to parry and stun."],
+	["Whirlwind", "whirl", "Spin toward the cursor and damage nearby enemies."],
+	["Charged Missile", "charge", "Hold to charge, then release to fire an explosive missile."],
+	["Dash", "dash", "Dash through enemies while invulnerable."],
+	["Triple Shot", "volley", "Fire three projectiles in rapid succession."],
+]
+
 # Replicated (see Sync node in player.tscn).
 var hp: int = MAX_HP:
 	set(value):
@@ -186,6 +206,10 @@ var down_left: int = 0:  # whole seconds until a downed body turns into a skelet
 		if is_node_ready():
 			_update_down_tag()
 var has_feather := false  # owner holds a Phoenix Feather (host: party wipe check, feather revive check)
+var has_purifier := false
+var demon_damage_mult := 1.0
+var demon_claw_mult := 1.0
+var _demon_form := false
 
 # Owner-only state.
 var mana := 100.0
@@ -211,6 +235,7 @@ var _dash_t := 0.0
 var _dash_dir := Vector3.FORWARD
 var _volley_left := 0
 var _volley_t := 0.0
+var _blocked_combat_input := {}
 # Multipliers from stats (owner only).
 var _speed_mult := 1.0
 var _dmg_mult := 1.0          # melee classes: damage + melee damage
@@ -279,7 +304,7 @@ func cls() -> int:
 	return clampi(character, 0, CLASSES.size() - 1)
 
 
-## Owner: pull totals from the stat graph into gameplay numbers.
+## Owner: apply the current stat card and relic totals.
 func _apply_stats() -> void:
 	var st := Progress.stats()
 	level = Progress.level
@@ -295,11 +320,41 @@ func _apply_stats() -> void:
 	_aspd_mult = maxf(0.2, 1.0 + st.get("aspd", 0.0) / 100.0)
 	_armor = st.get("armor", 0.0)
 	has_feather = Progress.has_revive_relic()
+	has_purifier = Progress.has_purifying_heart()
+	demon_damage_mult = _dmg_mult * ability_power()
+	demon_claw_mult = _dmg_mult * attack_power()
 
 
 func _ui_open() -> bool:
 	var main := get_tree().current_scene
-	return main != null and main.get("ui_open") == true
+	return main != null and (main.ui_open or not main.ui_blockers.is_empty())
+
+
+## Input still reports a pressed action when a GUI control consumes its event. Only a press that
+## reaches unhandled input can start combat, and a held menu press stays blocked until release.
+func _input(event: InputEvent) -> void:
+	if not is_multiplayer_authority():
+		return
+	for action: StringName in COMBAT_INPUTS:
+		if event.is_action_pressed(action):
+			_blocked_combat_input[action] = true
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not is_multiplayer_authority() or _ui_open():
+		return
+	for action: StringName in COMBAT_INPUTS:
+		if event.is_action_pressed(action):
+			_blocked_combat_input.erase(action)
+
+
+func _update_combat_input(ui: bool) -> void:
+	for action: StringName in COMBAT_INPUTS:
+		var pressed := Input.is_action_pressed(action) or Input.is_action_just_pressed(action)
+		if not pressed:
+			_blocked_combat_input.erase(action)
+		elif ui:
+			_blocked_combat_input[action] = true
 
 
 ## Dead, downed or a skeleton (true on every peer: the owner's flag, or the replicated state elsewhere).
@@ -332,9 +387,13 @@ func _build_model() -> void:
 		$Visual.remove_child(c)
 		c.queue_free()
 	_played = &""
-	var model := make_model(cls())
+	var form := Cls.BARBARIAN if _demon_form else cls()
+	var model := make_model(form)
 	$Visual.add_child(model)
-	_weapon = model.find_child(CLASSES[cls()].weapon, true, false) as MeshInstance3D
+	_weapon = null if _demon_form else model.find_child(CLASSES[form].weapon, true, false) as MeshInstance3D
+	$NameTag.position.y = 3.55 if _demon_form else 3.1
+	if _demon_form:
+		DEMON_MODEL.apply_to(model)
 	_anim = model.find_child("AnimationPlayer", true, false)
 	if _anim:
 		for loop_name: StringName in LOOPING:
@@ -342,7 +401,32 @@ func _build_model() -> void:
 				_anim.get_animation(loop_name).loop_mode = Animation.LOOP_LINEAR
 
 
+func _sync_demon_form() -> void:
+	var main := get_tree().current_scene
+	if main == null or main.get("imposter") == null:
+		return
+	var active: bool = main.imposter.is_berserk(name.to_int())
+	if active == _demon_form:
+		return
+	_demon_form = active
+	_build_model()
+	_trail_pts.clear()
+	_swing_t = -1.0
+	if is_multiplayer_authority():
+		_cancel_charge()
+		_end_dash()
+		_whirl_t = 0.0
+		_volley_left = 0
+		_blocking = false
+		fx_state = Fx.NONE
+		_ability_cd = 0.0
+		_attack_cd = 0.0
+		if not is_dead():
+			anim_name = &"Unarmed_Idle" if active else &"Idle"
+
+
 func _physics_process(delta: float) -> void:
+	_sync_demon_form()
 	if is_multiplayer_authority():
 		_local_control(delta)
 	# Play each requested animation once; one-shots (attack, death) hold their last frame.
@@ -353,6 +437,10 @@ func _physics_process(delta: float) -> void:
 
 ## Playback speed for an animation, so every peer plays a class's sped-up moves at the same rate.
 func _anim_speed(a: StringName) -> float:
+	if _demon_form and a == TAIL_ANIM:
+		return 2.45
+	if _demon_form and a == CLAW_ANIM:
+		return 1.5
 	if a == SWINGS[Swing.ROGUE_SLASH].anim and cls() == Cls.ROGUE:
 		return SWINGS[Swing.ROGUE_SLASH].speed
 	if a == SWINGS[Swing.BARB_CHOP].anim:
@@ -379,8 +467,11 @@ func _local_control(delta: float) -> void:
 	mana = minf(max_mana, mana + MANA_REGEN * delta)
 	var dir := _input_direction()
 	var ui := _ui_open()
-	var ability_down := not ui and Input.is_action_pressed("ability")
-	var ability_pressed := not ui and Input.is_action_just_pressed("ability")
+	_update_combat_input(ui)
+	if ui:
+		_cancel_charge()
+	var ability_down := not _blocked_combat_input.has(&"ability") and Input.is_action_pressed("ability")
+	var ability_pressed := not _blocked_combat_input.has(&"ability") and Input.is_action_just_pressed("ability")
 	_tick_volley(delta)
 
 	if _dash_t > 0.0:
@@ -397,27 +488,27 @@ func _local_control(delta: float) -> void:
 		var c := cls()
 		# Knight block (hold). Raising it starts the parry window.
 		var was_blocking := _blocking
-		_blocking = c == Cls.KNIGHT and ability_down and (_lock_t <= 0.0 or was_blocking)
+		_blocking = not _demon_form and c == Cls.KNIGHT and ability_down and (_lock_t <= 0.0 or was_blocking)
 		if _blocking and not was_blocking:
 			_block_started = _now()
 			_parry_used = false
 		# Mage charge (hold, release to fire).
-		if c == Cls.MAGE:
+		if c == Cls.MAGE and not _demon_form:
 			_tick_charge(delta, ability_down, ability_pressed)
-		if not ui and Input.is_action_just_pressed("dodge") and _dodge_cd <= 0.0:
+		if not _blocked_combat_input.has(&"dodge") and Input.is_action_just_pressed("dodge") and _dodge_cd <= 0.0:
 			_cancel_charge()
 			_blocking = false
 			_dodge_dir = dir if dir.length() > 0.1 else facing()
 			_dodge_t = DODGE_TIME
-			_dodge_cd = DODGE_COOLDOWN
+			_dodge_cd = _rank_cooldown(DODGE_COOLDOWN, &"dodge")
 			_lock_t = DODGE_TIME
 			_face(_dodge_dir)
 			anim_name = &"Dodge_Forward"
-		elif ability_pressed and c != Cls.KNIGHT and c != Cls.MAGE:
+		elif ability_pressed and (_demon_form or (c != Cls.KNIGHT and c != Cls.MAGE)):
 			_use_ability()
-		elif not ui and not _blocking and not _charging() and Input.is_action_pressed("attack") and _attack_cd <= 0.0:
+		elif not _blocked_combat_input.has(&"attack") and not _blocking and not _charging() and Input.is_action_pressed("attack") and _attack_cd <= 0.0:
 			_attack()
-		var speed := SPEED * _speed_mult * (0.3 if _lock_t > 0.0 else 1.0)
+		var speed := run_speed() * (0.3 if _lock_t > 0.0 else 1.0)
 		if _blocking:
 			speed *= BLOCK_SPEED_MULT
 		elif _charging():
@@ -439,7 +530,7 @@ func _local_control(delta: float) -> void:
 				_face(dir)
 				anim_name = &"Running_A"
 			else:
-				anim_name = &"2H_Melee_Idle" if c == Cls.BARBARIAN else &"Idle"
+				anim_name = &"Unarmed_Idle" if _demon_form else (&"2H_Melee_Idle" if c == Cls.BARBARIAN else &"Idle")
 	velocity.y = 0.0
 	move_and_slide()
 	position.y = 0.0
@@ -449,9 +540,18 @@ func _now() -> float:
 	return _clock
 
 
+func run_speed() -> float:
+	return SPEED * _speed_mult * (DEMON_RUN_MULTIPLIER if _demon_form else 1.0)
+
+
 ## Left click (hold to keep attacking).
 func _attack() -> void:
 	_face_mouse()
+	if _demon_form:
+		_attack_cd = 0.55
+		_lock_t = 0.32
+		_demon_attack(false)
+		return
 	match cls():
 		Cls.KNIGHT:
 			_attack_cd = KNIGHT_COOLDOWN / _aspd_mult
@@ -476,11 +576,11 @@ func _attack() -> void:
 			_lock_t = 0.3
 			anim_name = &"Spellcast_Shoot"
 			_replay(&"Spellcast_Shoot")
-			_fire(1, MISSILE_DAMAGE, 0.12)
+			_fire(1, MISSILE_DAMAGE * attack_power(), 0.12)
 		Cls.ARCHER:
 			_attack_cd = ARROW_COOLDOWN / _aspd_mult
 			_lock_t = 0.3
-			_shoot_arrow()
+			_shoot_arrow(ARROW_DAMAGE * attack_power())
 
 
 func _roll_crit(base: float, mult: float) -> int:
@@ -497,11 +597,11 @@ func _melee(swing: int, base_damage: int) -> void:
 	_show_swing(swing)
 	await get_tree().create_timer(swing_start(swing)).timeout
 	if not _dead and is_inside_tree():
-		get_tree().current_scene.request_melee.rpc_id(1, global_position, facing(), _roll_crit(base_damage, _dmg_mult), swing)
+		get_tree().current_scene.request_melee.rpc_id(1, global_position, facing(), _roll_crit(base_damage * attack_power(), _dmg_mult), swing)
 
 
 ## Projectile toward the cursor after `delay` (cast / draw time). kind: 0 arrow, 1 missile, 2 big missile.
-func _fire(kind: int, base_damage: int, delay: float) -> void:
+func _fire(kind: int, base_damage: float, delay: float) -> void:
 	if delay > 0.0:
 		await get_tree().create_timer(delay).timeout
 	if _dead or not is_inside_tree():
@@ -511,10 +611,10 @@ func _fire(kind: int, base_damage: int, delay: float) -> void:
 	get_tree().current_scene.request_projectile.rpc_id(1, kind, origin, facing(), _roll_crit(base_damage, _proj_mult))
 
 
-func _shoot_arrow() -> void:
+func _shoot_arrow(damage: float) -> void:
 	anim_name = &"2H_Ranged_Shoot"
 	_replay(&"2H_Ranged_Shoot")
-	_fire(0, ARROW_DAMAGE, ARROW_DELAY)
+	_fire(0, damage, ARROW_DELAY)
 
 
 ## Restarts an animation even if it is already the current one (back-to-back shots).
@@ -529,12 +629,18 @@ func _replay(a: StringName) -> void:
 func _use_ability() -> void:
 	if _ability_cd > 0.0:
 		return
+	if _demon_form:
+		_ability_cd = 4.0
+		_lock_t = 0.55
+		_attack_cd = maxf(_attack_cd, _lock_t)
+		_demon_attack(true)
+		return
 	match cls():
 		Cls.ARCHER:
 			if mana < VOLLEY_MANA:
 				return
 			mana -= VOLLEY_MANA
-			_ability_cd = VOLLEY_COOLDOWN
+			_ability_cd = ability_cooldown(VOLLEY_COOLDOWN)
 			_volley_left = VOLLEY_COUNT
 			_volley_t = 0.0
 			_attack_cd = maxf(_attack_cd, VOLLEY_GAP * VOLLEY_COUNT + VOLLEY_ATTACK_LOCK)
@@ -542,18 +648,41 @@ func _use_ability() -> void:
 			if mana < DASH_MANA:
 				return
 			mana -= DASH_MANA
-			_ability_cd = DASH_COOLDOWN
+			_ability_cd = ability_cooldown(DASH_COOLDOWN)
 			_start_dash()
 		Cls.BARBARIAN:
 			if mana < WHIRL_MANA or _lock_t > 0.0:
 				return
 			mana -= WHIRL_MANA
-			_ability_cd = WHIRL_COOLDOWN
+			_ability_cd = ability_cooldown(WHIRL_COOLDOWN)
 			_whirl_t = WHIRL_TIME
 			_whirl_tick = 0.15
 			_combo = 0
 			fx_state = Fx.SPIN
 			anim_name = &"2H_Melee_Attack_Spinning"
+
+
+func _demon_attack(tail_whip: bool) -> void:
+	play_demon_attack(tail_whip)
+	get_tree().current_scene.imposter.request_demon_strike.rpc_id(1, tail_whip, facing())
+
+
+func play_demon_attack(tail_whip: bool) -> void:
+	if not _demon_form:
+		return
+	var animation := TAIL_ANIM if tail_whip else CLAW_ANIM
+	anim_name = animation
+	_replay(animation)
+	if tail_whip:
+		var tail := $Visual.find_child("TailWhip", true, false) as Node3D
+		if tail == null:
+			return
+		var whip := tail.create_tween()
+		whip.tween_property(tail, "rotation:y", -0.57, 0.15)
+		whip.tween_property(tail, "rotation:y", 0.83, 0.16).set_trans(Tween.TRANS_CUBIC)
+		whip.parallel().tween_property(tail, "scale:z", 2.55, 0.16).set_trans(Tween.TRANS_CUBIC)
+		whip.tween_property(tail, "rotation:y", 0.0, 0.22)
+		whip.parallel().tween_property(tail, "scale:z", 1.0, 0.22)
 
 
 # ---- Archer volley: VOLLEY_COUNT arrows, VOLLEY_GAP apart, each aimed at the cursor.
@@ -565,7 +694,7 @@ func _tick_volley(delta: float) -> void:
 		_volley_left -= 1
 		_volley_t = VOLLEY_GAP
 		_lock_t = maxf(_lock_t, 0.2)
-		_shoot_arrow()
+		_shoot_arrow(ARROW_DAMAGE * ability_power())
 
 
 # ---- Rogue dash: straight line toward the cursor, stops at walls, passes through enemies.
@@ -585,7 +714,7 @@ func _start_dash() -> void:
 	_volley_left = 0
 	fx_state = Fx.DASH
 	anim_name = &"Dodge_Forward"
-	get_tree().current_scene.request_dash.rpc_id(1, from, to, DASH_WIDTH, _roll_crit(DASH_DAMAGE, _dmg_mult), _dash_t)
+	get_tree().current_scene.request_dash.rpc_id(1, from, to, DASH_WIDTH, _roll_crit(DASH_DAMAGE * ability_power(), _dmg_mult), _dash_t)
 
 
 func _end_dash() -> void:
@@ -609,7 +738,7 @@ func _tick_whirl(delta: float) -> void:
 	velocity = move * WHIRL_SPEED * _speed_mult
 	if _whirl_tick <= 0.0:
 		_whirl_tick += WHIRL_TICK
-		get_tree().current_scene.request_area.rpc_id(1, global_position, WHIRL_RADIUS, _roll_crit(WHIRL_DAMAGE, _dmg_mult))
+		get_tree().current_scene.request_area.rpc_id(1, global_position, WHIRL_RADIUS, _roll_crit(WHIRL_DAMAGE * ability_power(), _dmg_mult))
 	if _whirl_t <= 0.0:
 		_whirl_t = 0.0
 		fx_state = Fx.NONE
@@ -634,12 +763,12 @@ func _tick_charge(delta: float, down: bool, pressed: bool) -> void:
 	if not down:
 		if fx_state == Fx.CHARGED:
 			mana -= CHARGE_MANA
-			_ability_cd = BIG_MISSILE_COOLDOWN
+			_ability_cd = ability_cooldown(BIG_MISSILE_COOLDOWN)
 			fx_state = Fx.NONE
 			_lock_t = 0.35
 			anim_name = &"Spellcast_Shoot"
 			_replay(&"Spellcast_Shoot")
-			_fire(2, BIG_MISSILE_DAMAGE, 0.1)
+			_fire(2, BIG_MISSILE_DAMAGE * ability_power(), 0.1)
 		else:
 			_cancel_charge()
 
@@ -653,18 +782,52 @@ func _cancel_charge() -> void:
 	fx_state = Fx.NONE
 
 
-## HUD text for the right-click ability (owner).
-func ability_status() -> String:
-	var names := ["Block / parry", "Whirlwind", "Charged missile", "Dash", "Triple shot"]
-	var costs := [BLOCK_MANA, WHIRL_MANA, CHARGE_MANA, DASH_MANA, VOLLEY_MANA]
+func attack_power() -> float:
+	return 1.0 + 0.10 * Progress.skill_rank(&"attack")
+
+
+func ability_power() -> float:
+	return 1.0 + 0.12 * Progress.skill_rank(&"ability")
+
+
+func ability_cooldown(base: float) -> float:
+	return _rank_cooldown(base, &"ability")
+
+
+func _rank_cooldown(base: float, skill: StringName) -> float:
+	return base * (0.55 + 0.45 / (1.0 + 0.25 * Progress.skill_rank(skill)))
+
+
+func _block_mana() -> float:
+	return BLOCK_MANA / ability_power()
+
+
+func _block_damage_taken() -> float:
+	return (1.0 - BLOCK_REDUCTION) / ability_power()
+
+
+func ability_hud_state() -> Array[Dictionary]:
 	var c := cls()
-	var state := "ready"
-	if _ability_cd > 0.0:
-		state = "%.1f s" % _ability_cd
-	elif c != Cls.KNIGHT and mana < costs[c]:
-		state = "not enough mana"
-	var cost := ("%d mana per blocked hit" % BLOCK_MANA) if c == Cls.KNIGHT else ("%d mana" % costs[c])
-	return "%s  ·  Right click: %s (%s, %s)" % [CLASSES[c].name, names[c], cost, state]
+	var primary: Array = ATTACKS[c] if not _demon_form else ["Claw Sweep", "claws"]
+	var active: Array = ABILITIES[c] if not _demon_form else ["Tail Whip", "tail", "Sweep your tail around you to hit enemies up to 6.5 m away."]
+	var costs := [_block_mana(), WHIRL_MANA, CHARGE_MANA, DASH_MANA, VOLLEY_MANA]
+	var mana_cost: float = costs[c] if not _demon_form else 0.0
+	var mana_text := ""
+	if mana_cost > 0.0:
+		mana_text = "  %.1f mana per blocked hit." % mana_cost if c == Cls.KNIGHT else "  %d mana." % roundi(mana_cost)
+	var running := _blocking or _charging() or _whirl_t > 0.0 or _dash_t > 0.0 or _volley_left > 0
+	var ability_upgrade := "Increase base ability damage and shorten cooldown."
+	if _demon_form:
+		ability_upgrade = "Increase Tail Whip damage."
+	elif c == Cls.KNIGHT:
+		ability_upgrade = "Reduce mana cost and damage taken while blocking."
+	return [
+		{"skill": &"attack", "upgrade": "Increase basic attack damage by 10% of base per rank.",
+			"name": primary[0], "icon": primary[1], "key": Inputs.action_text("attack"), "seconds": _attack_cd, "hint": "Hold to repeat your basic attack."},
+		{"skill": &"ability", "upgrade": ability_upgrade, "name": active[0], "icon": active[1], "key": Inputs.action_text("ability"), "seconds": _ability_cd,
+			"hint": active[2] + mana_text, "running": running, "charged": fx_state == Fx.CHARGED,
+			"short_mana": mana < mana_cost},
+	]
 
 
 ## WASD relative to the isometric camera.
@@ -719,14 +882,6 @@ func _on_fx_changed(old: int) -> void:
 		FX.burst(self, _orb.position, Color(0.85, 0.75, 1.0), 1.6)
 	elif old == Fx.CHARGING and fx_state == Fx.NONE:
 		FX.burst(self, _orb.position, Color(0.45, 0.4, 0.55), 0.6)  # fizzle puff
-
-
-## Host -> owner: respawn here from now on (campaign checkpoint, see main.gd).
-@rpc("any_peer", "call_local", "reliable")
-func set_respawn(pos: Vector3) -> void:
-	if multiplayer.get_remote_sender_id() not in [0, 1]:
-		return
-	spawn_point = pos
 
 
 ## Host -> owner: XP for a kill (see main.gd award_xp).
@@ -905,13 +1060,14 @@ func receive_damage(amount: int, from_pos: Vector3, attacker: String = "") -> vo
 			if attacker != "":
 				get_tree().current_scene.request_stun.rpc_id(1, attacker, PARRY_STUN)
 			return
-		if mana >= BLOCK_MANA:
-			mana -= BLOCK_MANA
+		var cost := _block_mana()
+		if mana >= cost:
+			mana -= cost
 			blocked = true
 	# Armor: 50 armor halves damage; negative armor increases it. A block stops 80% of what is left.
 	var reduced := amount * 50.0 / maxf(10.0, 50.0 + _armor)
 	if blocked:
-		reduced *= 1.0 - BLOCK_REDUCTION
+		reduced *= _block_damage_taken()
 		block_seq += 1
 		anim_name = &"Block_Hit"
 		_lock_t = BLOCK_STUN
@@ -968,7 +1124,7 @@ func _go_down() -> void:
 	down_state = Down.DOWNED
 
 
-## Owner, every frame while dead: the downed countdown; at 0 the body turns into a skeleton.
+## Owner: the downed countdown. Spy bodies remain intact until siphoned.
 func _tick_down(delta: float) -> void:
 	velocity = Vector3.ZERO
 	if down_state != Down.DOWNED:
@@ -976,29 +1132,32 @@ func _tick_down(delta: float) -> void:
 	_down_t -= delta
 	down_left = maxi(0, ceili(_down_t))
 	if _down_t <= 0.0:
-		down_state = Down.SKELETON
+		down_state = Down.CORPSE if get_tree().current_scene.lobby_mode == "spy" else Down.SKELETON
 
 
-## Host -> owner: get up with hp_frac of max HP (teammate, shrine or Phoenix Feather). If `move`, stand at `at`
-## (next to a shrine altar). The host has already validated the revive (revive.gd).
+## Host -> owner: get up with hp_frac of max HP and `invuln` s of invulnerability (teammate, altar or Phoenix
+## Feather). If `move`, stand at `at` (in front of the sacrificial altar). The host has already validated the
+## revive (revive.gd).
 @rpc("any_peer", "call_local", "reliable")
-func stand_up(hp_frac: float, move: bool, at: Vector3) -> void:
+func stand_up(hp_frac: float, move: bool, at: Vector3, invuln: float) -> void:
 	if multiplayer.get_remote_sender_id() != 1 or not is_multiplayer_authority():
 		return
-	revive_self(hp_frac, move, at)
+	revive_self(hp_frac, move, at, invuln)
 
 
 ## Owner: get up now (stand_up, or a Phoenix Feather raising yourself).
-func revive_self(hp_frac: float, move := false, at := Vector3.ZERO) -> void:
+func revive_self(hp_frac: float, move := false, at := Vector3.ZERO, invuln := REVIVE_INVULN) -> void:
 	if not _dead or down_state == Down.UP:
 		return
 	if move:
 		global_position = at
+		velocity = Vector3.ZERO
+		rotation.y = 0.0  # face away from the altar
 	hp = clampi(roundi(max_hp * hp_frac), 1, max_hp)
 	_dead = false
 	down_state = Down.UP
 	down_left = 0
-	_invuln_t = REVIVE_INVULN
+	_invuln_t = invuln
 	_lock_t = 2.33 / STANDUP_SPEED
 	anim_name = &"Lie_StandUp"
 
@@ -1097,6 +1256,9 @@ func _update_down_tag() -> void:
 	if down_state == Down.SKELETON:
 		_down_tag.text = "Skeleton"
 		_down_tag.modulate = BONES_COLOR
+	elif down_state == Down.CORPSE:
+		_down_tag.text = "Fallen"
+		_down_tag.modulate = DOWN_COLOR
 	else:
 		_down_tag.text = "DOWNED  %d:%02d" % [down_left / 60, down_left % 60]
 		_down_tag.modulate = DOWN_COLOR

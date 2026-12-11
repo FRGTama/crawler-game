@@ -114,18 +114,31 @@ func _pathing_test() -> void:
 	await _wait(0.5)
 	var me: Node3D = main.players.get_node("1")
 	var arena: Node = main.arena
-	# Player in the hallway past room 1, enemy in the entry room's far corner: no straight line between them.
+	# Enemy on the entry area's far tile, player somewhere 14-30 m away with no straight line between them.
 	main.rooms._triggered = {}
 	for c in main.level_layout.chunks:
 		main.rooms._triggered[c.id] = true  # no encounter spawns during this test
-	var r: Rect2i = arena.rooms[0]
-	var start := Vector3(r.position.x * 4.0 + 2.0, 0, r.position.y * 4.0 + 2.0)
+	# Open areas are big and convex-ish, so look over the whole level for an enemy spot and a player spot
+	# 10-25 m apart (inside AGGRO_RANGE, 28 m) with no straight line between them (a wall or a corner).
+	var tiles: Array = arena._floor.keys().filter(func(t: Vector2i) -> bool: return not arena._solid.has(t))
+	tiles.sort()
+	var start: Vector3 = arena.room_center(0)
 	var goal: Vector3 = arena.room_center(1)
-	for t: Vector2i in arena._floor:  # nearest floor spot with no straight line from the enemy
-		var q: Vector3 = arena.tile_pos(t)
-		if not arena.line_clear(start, q) and start.distance_to(q) < 26.0 and start.distance_to(q) > start.distance_to(goal) - 30.0:
-			goal = q
+	var found := false
+	for a in range(0, tiles.size(), 3):
+		var pa: Vector3 = arena.tile_pos(tiles[a])
+		for b in range(a % 7, tiles.size(), 5):
+			var pb: Vector3 = arena.tile_pos(tiles[b])
+			var d := pa.distance_to(pb)
+			if d > 10.0 and d < 25.0 and not arena.line_clear(pa, pb):
+				start = pa
+				goal = pb
+				found = true
+				break
+		if found:
 			break
+	if not found:
+		_fail("pathing: no blocked pair 10-25 m apart in this level")
 	me.global_position = goal
 	var e: Node3D = main.ENEMY_SCENE.instantiate()
 	e.kind = 0
@@ -136,9 +149,9 @@ func _pathing_test() -> void:
 	_p("pathing: straight line clear=%s" % arena.line_clear(e.global_position, me.global_position))
 	await _wait(12.0)
 	var d1: float = e.global_position.distance_to(me.global_position)
-	_p("pathing: enemy %.1f m -> %.1f m from the player (two rooms away)" % [d0, d1])
+	_p("pathing: enemy %.1f m -> %.1f m from the player (no straight line)" % [d0, d1])
 	if d1 > 3.0:
-		_fail("enemy did not reach the player through the hallways")
+		_fail("enemy did not reach the player around the walls")
 	main._retreat()
 	await _wait(0.5)
 	if main.state != main.State.MAP or main.run_current != 0:

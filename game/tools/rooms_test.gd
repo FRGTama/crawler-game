@@ -1,9 +1,11 @@
 extends SceneTree
 ## Headless check of rooms.gd / arena.gd lights / minimap.gd.
-## Host mode (default): hosts a campaign level and walks it: rooms start dark, walking in lights them and
-## spawns, a room clears only once its enemies are dead (also when a challenge-style finish_room comes early),
-## the exit opens only after the exit room is cleared, explored tiles grow, the minimap draws, and leaving
-## the level restores the tavern lighting.
+## Host mode (default): hosts a campaign level and walks it tile by tile along the grid path through the
+## openings: areas start dark, stepping onto an area's first tile (tile membership, not before) lights it and
+## spawns, tiles of the next area near the opening are explored before entering it, an area clears only once
+## its enemies are dead (also when a challenge-style finish_room comes early), the exit opens only after the
+## exit area is cleared, the minimap draws (M opens the big view, Esc closes only that), and leaving the level
+## restores the tavern lighting.
 ##   godot --headless -s res://tools/rooms_test.gd -- --port=7781
 ## Guest mode: joins a host already in a level (`godot --headless -- --host --level --port=N`) and checks
 ## the late-join sync (lit entry room, dark others) and that walking into a room lights it on the guest.
@@ -136,7 +138,7 @@ func _host() -> void:
 		if c.main and c.role == layout.end_role:
 			exit_id = c.id
 
-	# Walk the main path in order (through the hallways), then the side rooms.
+	# Walk the main path in order (tile by tile through the openings), then the side areas.
 	var order: Array = []
 	for c in layout.chunks:
 		if c.id != 0 and c.main:
@@ -145,30 +147,41 @@ func _host() -> void:
 		if not c.main and c.id != side:
 			order.append(c)
 	var prev := 0
-	var hall_seen := 0
+	var peeked := 0
 	for c in order:
 		var i: int = c.id
 		var link_from := prev
 		for l in layout.links:
 			if l[1] == i:
 				link_from = l[0]
-		# Hallway between the two rooms: explored tiles grow.
-		var before: int = rooms.explored.size()
 		var a: Vector3 = arena.room_center(link_from)
 		var b: Vector3 = arena.room_center(i)
-		for k in range(1, 8):
-			var p: Vector3 = a.lerp(b, k / 8.0)
-			if arena.room_at(p) < 0:
-				me.global_position = p
-				await _wait(0.2)
-		hall_seen += rooms.explored.size() - before
+		# Walk the grid path; on every tile outside area i it must stay untriggered, the first tile of i triggers it.
+		var early := false
+		var entered_at := Vector2i(1 << 20, 0)
+		var seen := 0
+		var dark := false
+		for t: Vector2i in arena.tile_path(a, b):
+			if arena._floor.get(t, -1) == i:
+				for u: Vector2i in arena.room_tiles(i):
+					seen += 1 if rooms.explored.has(u) else 0
+				dark = not rooms.is_lit(i) and arena.room_light_energy(i) == 0.0
+				entered_at = t
+				me.global_position = arena.tile_pos(t)
+				break
+			me.global_position = arena.tile_pos(t)
+			await _wait(0.1)
+			early = early or rooms.is_triggered(i)
+		peeked += seen
 		if i == exit_id:
-			_check(not main.exit_open, "exit closed before the exit room is cleared")
-		_check(not rooms.is_lit(i) and arena.room_light_energy(i) == 0.0, "room %d (%s) still dark before entering" % [i, c.role])
-		me.global_position = b
-		await _wait(0.15)
+			_check(not main.exit_open, "exit closed before the exit area is cleared")
+		_check(not early and dark, "area %d (%s) dark and untriggered until its first tile (%d tiles peeked through the opening)" % [i, c.role, seen])
+		_check(entered_at.x != 1 << 20 and arena.room_at(me.global_position) == i, "tile path from area %d reaches area %d" % [link_from, i])
+		await _wait(0.1)
 		var spawned: Array = rooms.alive_in(i)
-		_check(rooms.is_triggered(i) and rooms.is_lit(i), "room %d (%s) lit on entering, %d enemies spawned" % [i, c.role, spawned.size()])
+		_check(rooms.is_triggered(i) and rooms.is_lit(i), "area %d (%s) lit on its first tile %s, %d enemies spawned" % [i, c.role, entered_at, spawned.size()])
+		me.global_position = b
+		await _wait(0.05)
 		await _wait(1.3)
 		_check(arena.room_light_energy(i) > 0.0, "room %d light energy %.2f > 0" % [i, arena.room_light_energy(i)])
 		if spawned.size() > 0:
@@ -192,7 +205,7 @@ func _host() -> void:
 			_check(main.exit_open, "exit open once the exit room is cleared")
 		_tough(me)
 		prev = i
-	_check(hall_seen > 0, "hallway tiles explored while walking (%d)" % hall_seen)
+	_check(peeked > 0, "tiles of the next area explored through the openings before entering (%d)" % peeked)
 
 	# Side room driven like a challenge room: deferred, finish_room() before its enemies are dead.
 	if side >= 0:
@@ -217,17 +230,20 @@ func _host() -> void:
 			once = false
 	_check(once, "room_cleared fired exactly once per room %s" % str(cleared_events))
 	_check(early_clears.is_empty(), "room_cleared never fired with enemies alive %s" % str(early_clears))
-	var hall_total := 0
-	var hall_explored := 0
+	var lit_tiles := 0
+	for i in rooms.lit:
+		lit_tiles += arena.room_tiles(i).size()
+	_check(rooms.explored.size() > explored0 and rooms.explored.size() >= lit_tiles, "explored tiles grew %d -> %d (lit areas cover %d)" % [
+		explored0, rooms.explored.size(), lit_tiles])
+	var no_hall := true
 	for t in arena._floor:
-		if arena._floor[t] == -1:
-			hall_total += 1
-			if rooms.explored.has(t):
-				hall_explored += 1
-	_check(rooms.explored.size() > explored0, "explored tiles grew %d -> %d (hallways %d/%d)" % [
-		explored0, rooms.explored.size(), hall_explored, hall_total])
+		no_hall = no_hall and arena._floor[t] >= 0
+	_check(no_hall, "open map: every floor tile belongs to an area (no hallways)")
 
 	# Minimap large view and the sealed outline hook.
+	while main.loot.is_ui_open():
+		main.loot.card_ui().pick(0)
+	await _wait(0.05)
 	var d1: int = rooms.minimap.draw_count
 	var key := InputEventKey.new()
 	key.physical_keycode = KEY_M
@@ -235,7 +251,13 @@ func _host() -> void:
 	root.push_input(key)
 	await _wait(0.1)
 	_check(rooms.minimap.big and rooms.minimap.draw_count > d1, "M opens the large map")
-	rooms.minimap.toggle_big()
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.physical_keycode = KEY_ESCAPE
+	esc.pressed = true
+	root.push_input(esc)
+	await _wait(0.2)
+	_check(not rooms.minimap.big and main.state == main.State.LEVEL, "Esc closes only the large map (still in the level)")
 	await _wait(0.1)
 
 	main._retreat()

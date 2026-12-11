@@ -52,6 +52,10 @@ Seed: same seed → same map for every player (host generates; clients use the s
 - Final boss cleared → "kingdom retaken", everyone back to the tavern.
 - Late joiners get the map (or the current level).
 
-## Mock-up
+## Demon King's Spy variant (2026-12-10)
+
+Spy mode uses the same kingdom art with exactly one combat site per region: Fort Greywall level → Saltmere Keep level → Castle Valdren final level. There is a start banner and three directed routes; there are no extra mini-boss, camp, merchant, event or mystery stops. The host travels in order. Retreat still returns to the current point without clearing the site, and re-entry spends another turn. Site previews use the Spy level sizes. Campaign keeps its full generated map.
+
+## Mock-up reference
 
 "Procedural kingdom map (roguelite)" artboard. See [09-artifacts](09-artifacts.md). Source: `prototypes/world-map-canvas/Generator.dc.html` (the `gen()` method holds the algorithm).

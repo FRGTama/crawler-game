@@ -17,12 +17,17 @@ const TIER_COLORS := [
 	Color(1.0, 0.78, 0.2),    # legendary: gold
 ]
 
-## Relics. `st` adds to Progress.stats() like stat-graph nodes (same units: hp/mana/armor flat;
+## Relics. `st` adds to Progress.stats() (units: hp/mana/armor flat;
 ## dmg, melee, spell, bow, speed, aspd, crit in %). `fx` = special effects run by loot.gd on the owner:
 ##   regen_hp: HP per second, kill_hp / kill_mana: restored when an enemy you damaged dies.
 ## `revive` = one-time revive charge (revive.gd uses Progress.has_revive_relic() / use_revive_relic()).
 ## Relics stack: picking the same one twice doubles it.
 const RELICS := {
+	"purifying_heart": {"name": "Purifying Heart", "tier": Tier.UNIQUE, "st": {}, "revive": true, "cleanse": true, "fixed": true,
+		"desc": "One use. Use the revive relic action to cleanse all your curses or cleanse and revive a fallen ally. Can save you when the whole party falls."},
+	"black_heart": {"name": "Black Heart", "tier": Tier.UNIQUE, "st": {"hp": -15}, "curse": true, "fixed": true, "desc": "Cursed: -15 max HP."},
+	"blunted_fang": {"name": "Blunted Fang", "tier": Tier.UNIQUE, "st": {"dmg": -15}, "curse": true, "fixed": true, "desc": "Cursed: -15% damage."},
+	"blood_veil": {"name": "Blood Veil", "tier": Tier.UNIQUE, "st": {"sight": -1}, "curse": true, "fixed": true, "desc": "Cursed: limits your sight."},
 	# Common (gray)
 	"whetstone": {"name": "Whetstone", "tier": Tier.COMMON, "st": {"dmg": 8},
 		"desc": "+8% damage"},
@@ -47,7 +52,7 @@ const RELICS := {
 		"desc": "+4% damage. Heal 6 HP whenever an enemy you damaged dies"},
 	# Unique (purple)
 	"phoenix_feather": {"name": "Phoenix Feather", "tier": Tier.UNIQUE, "st": {}, "revive": true,
-		"desc": "One use: press E at a fallen teammate (even a skeleton) to revive them. Saves you instead if the whole party is down."},
+		"desc": "One use: interact with a fallen teammate (even a skeleton) to revive them. Saves you instead if the whole party is down."},
 	"siphon_ring": {"name": "Siphon Ring", "tier": Tier.UNIQUE, "st": {"mana": 30}, "fx": {"kill_mana": 12},
 		"desc": "+30 max mana. Restore 12 mana whenever an enemy you damaged dies"},
 	"berserker_torc": {"name": "Berserker Torc", "tier": Tier.UNIQUE, "st": {"dmg": 15, "aspd": 10, "armor": -5},
@@ -79,6 +84,17 @@ const STAT_CARDS := {
 }
 const RANK_NAMES := ["", "I", "II", "III"]
 
+
+## Every level offers three different rank-I stats from the same pool used by chests.
+static func roll_level_stats(rng: RandomNumberGenerator) -> Array:
+	var pool := STAT_CARDS.keys()
+	var cards := []
+	for i in 3:
+		var id: String = pool.pop_at(rng.randi_range(0, pool.size() - 1))
+		cards.append({"type": "stat", "id": id, "amount": 1})
+	return cards
+
+
 ## Chest sources: card type weights [gold, xp, stat, relic], relic tier weights [C, R, U, M, L] and
 ## stat card rank weights [I, II, III]. `guarantee` = one of the 3 cards is always a relic of that tier.
 ## Tama's rules: Legendary only from "boss" (final boss, hidden boss); Mythical only from "miniboss"
@@ -100,12 +116,14 @@ const BOSS_SCALE := {"miniboss": 2, "boss": 3}  # gold / xp multiplier for boss 
 
 
 ## Host: 3 different cards for one chest opening (no two cards share type + id). Deterministic from rng.
-static func roll(rng: RandomNumberGenerator, source: String, region: int) -> Array:
+static func roll(rng: RandomNumberGenerator, source: String, region: int, difficulty := 0, fixed_relic := "") -> Array:
 	var src: Dictionary = SOURCES.get(source, SOURCES.loot)
 	var scale: int = (region + 1) * BOSS_SCALE.get(source, 1)
 	var cards: Array = []
 	if src.has("guarantee"):
 		cards.append(_relic_card(_relic_of_tier(rng, src.guarantee)))
+	if RELICS.has(fixed_relic):
+		cards.append(_relic_card(fixed_relic))
 	var tries := 0
 	while cards.size() < 3 and tries < 60:
 		tries += 1
@@ -122,6 +140,11 @@ static func roll(rng: RandomNumberGenerator, source: String, region: int) -> Arr
 		var tmp = cards[i]
 		cards[i] = cards[j]
 		cards[j] = tmp
+	for card in cards:
+		if card.type in ["gold", "xp"]:
+			card.amount = roundi(card.amount * (1.0 + minf(2.0, difficulty * 0.05)))
+		elif card.type == "stat":
+			card.amount = mini(3, card.amount + difficulty / 20)
 	return cards
 
 
@@ -157,7 +180,7 @@ static func _relic_of_tier(rng: RandomNumberGenerator, tier: int) -> String:
 
 
 static func relics_of_tier(tier: int) -> Array:
-	return RELICS.keys().filter(func(id: String) -> bool: return RELICS[id].tier == tier)
+	return RELICS.keys().filter(func(id: String) -> bool: return RELICS[id].tier == tier and not RELICS[id].get("fixed", false))
 
 
 static func _weighted(rng: RandomNumberGenerator, weights: Array) -> int:

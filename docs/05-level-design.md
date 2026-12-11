@@ -1,5 +1,13 @@
 # 05 · Level design
 
+## Demon King's Spy variant (2026-12-10)
+
+Spy mode is a three-level run. Its first two levels use 8 main areas and 5 side areas, about 30% more areas than a normal Campaign level (6 main + 4 side). The final level has exactly four areas in a chain: entry → sacrificial altar → combat room → final boss. It has no side branches or shortcuts. The altar remains two areas before the boss. Room triggers, challenges, loot, turn scaling, retreat and boss completion use the existing systems.
+
+In Spy levels, a hero's orthographic camera size is 16 instead of the normal 24 (1.5× closer, one-third less visible width at the same aspect ratio). The imposter keeps size 24. Camera framing updates on role changes and resets outside Spy levels. Ordinary Campaign levels and framing are unchanged.
+
+Each hero sees along open floor until a wall, closed gate or large structural pillar breaks line of sight. Those features cast shadows that shift as the hero moves. Barrels, tables and altars can block movement while remaining transparent to sight. The layout stays dimly readable in shadow. Players, enemies, bodies, labels and chests appear when the hero has a clear line of sight. The minimap retains explored terrain and applies the same sight rules to teammate and chest markers. The imposter keeps normal dungeon lighting and camera framing. Role changes and late joins apply the correct view.
+
 ## Decision
 
 Each map site is a level built from **hand-made chunks stitched along a mostly linear main path with short side branches**, seeded per site. This is how Minecraft Dungeons builds its levels.

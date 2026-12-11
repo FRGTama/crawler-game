@@ -1,9 +1,11 @@
 extends SceneTree
 ## Headless check of challenge rooms and elites (challenge.gd, enemy.gd).
 ## Host only:   godot --headless -s res://tools/challenge_test.gd -- --port=7782
-##   finds a level with a challenge room, walks in, checks gates (pieces, collision, pathing), participants
-##   (a player outside is not one), leash, waves, forced elites and their stats, completion (gates open,
-##   finish_room, chest call), the failure path, retreat reset, and the elite roll helpers.
+##   finds a level with a challenge area, walks in, checks gates (one piece per opening tile, one body per
+##   opening, collision, pathing), participants (a player outside is not one), players nudged off the gate
+##   line (inside stays inside, outside stays outside), leash, waves, forced elites and their stats,
+##   completion (gates open, finish_room, chest call), the failure path, retreat reset, the turn-based
+##   numbers (waves, elite chance, two-buff and normal-area elites from turn 4) and the elite roll helpers.
 ## Host+guest:  godot --headless -s res://tools/challenge_test.gd -- --serve --port=7782   (background)
 ##              godot --headless -s res://tools/challenge_test.gd -- --guest --port=7782
 ##   the host seals a challenge room with forced elites before the guest joins (late-join sync), then
@@ -98,10 +100,11 @@ func _kill(enemies: Array) -> void:
 			e.apply_damage(100000, 1)
 
 
-## A hallway spot just outside one of room i's doorways (and the matching spot just inside).
+## A spot just outside the middle of one of area i's openings (and the matching spot just inside).
 func _door_spots(i: int) -> Array:
 	var arena: Node = main.arena
-	var pair: Array = arena.room_doorways(i)[0]
+	var op: Dictionary = arena.room_openings(i)[0]
+	var pair: Array = op.pairs[op.pairs.size() / 2]
 	var out: Vector3 = arena.tile_pos(pair[0])
 	var inn: Vector3 = arena.tile_pos(pair[1])
 	return [out, inn]
@@ -114,12 +117,9 @@ func _gate_bodies(i: int) -> Array:
 	return root.get_children().filter(func(n: Node) -> bool: return n is StaticBody3D and not n.is_queued_for_deletion())
 
 
-## Number of distinct sides with a doorway (= gate openings).
+## Number of openings (contiguous runs of opening tiles) = gate bodies.
 func _openings(i: int) -> int:
-	var sides := {}
-	for pair in main.arena.room_doorways(i):
-		sides[pair[0] - pair[1]] = true
-	return sides.size()
+	return main.arena.room_openings(i).size()
 
 
 func _check_elite_stats(e: Node) -> bool:
@@ -179,27 +179,34 @@ func _host_test() -> void:
 	var normal0 := 0
 	var normal1 := 0
 	var two := 0
+	var two3 := 0
 	for k in 4000:
-		normal0 += 1 if CHALLENGE.roll_elite(rng, 0, []) != 0 else 0
-		normal1 += 1 if CHALLENGE.roll_elite(rng, 1, []) != 0 else 0
-		var bits := CHALLENGE.elite_buffs(rng, 2)
+		normal0 += 1 if CHALLENGE.roll_elite(rng, 3) != 0 else 0
+		normal1 += 1 if CHALLENGE.roll_elite(rng, 4) != 0 else 0
+		var bits := CHALLENGE.elite_buffs(rng, 4)
 		two += 1 if bits not in ENEMY.ELITE_BUFFS else 0
-	_check(normal0 == 0, "roll_elite: no elites in normal rooms of region 0")
-	_check(absf(normal1 / 4000.0 - CHALLENGE.ELITE_CHANCE_NORMAL) < 0.02, "roll_elite: region 1 rate %.3f ~ ELITE_CHANCE_NORMAL" % (normal1 / 4000.0))
-	_check(absf(two / 4000.0 - CHALLENGE.TWO_BUFF_CHANCE) < 0.03, "elite_buffs: two-buff rate %.3f ~ 0.25 from region 1" % (two / 4000.0))
-	_check(CHALLENGE.elite_buffs(rng, 0) in ENEMY.ELITE_BUFFS, "elite_buffs: region 0 always one buff")
-	_check(is_equal_approx(CHALLENGE.elite_chance(0, 1), 0.095) and CHALLENGE.elite_chance(2, 40) == 0.5, "challenge elite chance formula and cap")
+		two3 += 1 if CHALLENGE.elite_buffs(rng, 3) not in ENEMY.ELITE_BUFFS else 0
+	_check(normal0 == 0, "roll_elite: no elites in normal areas before turn 4")
+	_check(absf(normal1 / 4000.0 - CHALLENGE.ELITE_CHANCE_NORMAL) < 0.02, "roll_elite: turn 4 rate %.3f ~ ELITE_CHANCE_NORMAL" % (normal1 / 4000.0))
+	_check(absf(two / 4000.0 - CHALLENGE.TWO_BUFF_CHANCE) < 0.03, "elite_buffs: two-buff rate %.3f ~ 0.25 from turn 4" % (two / 4000.0))
+	_check(two3 == 0, "elite_buffs: always one buff before turn 4")
+	_check(is_equal_approx(CHALLENGE.elite_chance(0), 0.08) and is_equal_approx(CHALLENGE.elite_chance(10), 0.33)
+		and CHALLENGE.elite_chance(40) == 0.5, "challenge elite chance 8%% + 2.5%% per turn, max 50%% (turn 10: %.3f)" % CHALLENGE.elite_chance(10))
+	_check([0, 3, 4, 7, 8, 30].map(func(t: int) -> int: return CHALLENGE.wave_count(t)) == [3, 3, 4, 4, 5, 5], "waves 3 + turn / 4, max 5")
+	_check(CHALLENGE.wave_seed(5, 2, 1, 3) == CHALLENGE.wave_seed(5, 2, 1, 3) and CHALLENGE.wave_seed(5, 2, 1, 3) != CHALLENGE.wave_seed(5, 2, 1, 4),
+		"wave seed: same turn same seed, next turn rerolls")
 
 	var site := _find_site(0)
 	_check(not site.is_empty(), "found a region-0 level with a challenge room")
 	if site.is_empty():
 		return
+	main.run_turn = 0
 	var i: int = await _enter(site)
 	var arena: Node = main.arena
 	var me := _me()
 	_check(ch.handles(main.level_layout.chunks[i]) and not ch.handles(main.level_layout.chunks[0]), "handles(): only challenge chunks")
 
-	# A second player waits in the hallway outside a doorway when the host walks in.
+	# A second player waits in the neighbouring area just outside an opening when the host walks in.
 	var spots := _door_spots(i)
 	main._spawn_player(2)
 	await _wait(0.1)
@@ -214,11 +221,23 @@ func _host_test() -> void:
 	outsider.queue_free()
 	var bodies := _gate_bodies(i)
 	_check(bodies.size() == _openings(i) and bodies.size() > 0, "one gate collision body per opening (%d)" % bodies.size())
+	_check(bodies.all(func(body: StaticBody3D) -> bool: return (body.collision_layer & arena.VISION_BLOCKER_LAYER) != 0),
+		"sealed gates also block hero sight")
 	var pieces := 0
 	for n in ch._gates[i].get_children():
 		if not (n is StaticBody3D or n is OmniLight3D):
 			pieces += 1
-	_check(pieces == arena.room_doorways(i).size(), "one wall_gated piece per doorway tile (%d)" % pieces)
+	_check(pieces == arena.room_doorways(i).size(), "one wall_gated piece per opening tile (%d)" % pieces)
+	var widths_ok := true
+	var widths: Array = []
+	for op in arena.room_openings(i):
+		widths.append(op.pairs.size())
+		widths_ok = widths_ok and op.pairs.size() >= 2
+	var lengths_ok := true
+	for b in bodies:
+		var sz: Vector3 = b.get_child(0).shape.size
+		lengths_ok = lengths_ok and maxf(sz.x, sz.z) in widths.map(func(w: int) -> float: return w * arena.TILE)
+	_check(widths_ok and lengths_ok, "openings are wide (%s tiles) and each gate body spans its opening" % [widths])
 	var solid := true
 	for pair in arena.room_doorways(i):
 		solid = solid and arena._astar.is_point_solid(pair[0])
@@ -229,13 +248,13 @@ func _host_test() -> void:
 	_check(blocked_out and blocked_in, "gate collision blocks leaving (%s) and entering (%s)" % [blocked_out, blocked_in])
 
 	var run: Dictionary = ch._runs[i]
-	_check(run.waves == 3, "region 0: 3 waves (%d)" % run.waves)
+	_check(run.waves == 3, "turn 0: 3 waves (%d)" % run.waves)
 	_check(run.wave == 1 and not _alive_wave(i).is_empty(), "wave 1 spawned (%d enemies)" % _alive_wave(i).size())
 	var elites_ok := true
 	for e in _alive_wave(i):
 		elites_ok = elites_ok and _check_elite_stats(e) and e.leash_room == i and e in main.rooms._enemies.get(i, [])
 	_check(elites_ok, "forced elites: buffed stats, glow, leash and tracked by the room")
-	# Leash: with the host out in the hallway, wave enemies have no target.
+	# Leash: with the host outside the opening, wave enemies have no target.
 	var e0: Node = _alive_wave(i)[0]
 	me.global_position = spots[0]
 	var t_out = e0._nearest_player(1000.0, arena)
@@ -283,6 +302,29 @@ func _host_test() -> void:
 	_check(main.rooms.is_cleared(i), "failed: room finished (does not block the level)")
 	me.hp = me.max_hp
 
+	# A player standing on the gate line just outside when someone else seals the area is nudged outwards.
+	main._retreat()
+	await _wait(0.4)
+	i = await _enter(site)
+	me = _me()
+	main._spawn_player(2)
+	await _wait(0.1)
+	var inner: Node3D = main.players.get_node("2")
+	inner.hp = 100
+	inner.max_hp = 1000000
+	inner.hp = 1000000
+	var odir: Vector3 = (spots[0] - spots[1]).normalized()
+	me.global_position = (spots[0] + spots[1]) / 2.0 + odir * 0.3
+	inner.global_position = arena.room_center(i)
+	await _wait(0.4)
+	var out_d: float = me.global_position.dot(odir) - ((spots[0] + spots[1]) / 2.0).dot(odir)
+	_check(ch.is_sealed(i) and ch.participants_of(i) == [2], "sealed by the other player (participants %s)" % [ch.participants_of(i)])
+	_check(arena.room_at(me.global_position) != i and out_d >= CHALLENGE.GATE_CLEAR - 0.05, "outsider on the gate line nudged outside (%.2f m off the edge)" % out_d)
+	main.players.remove_child(inner)
+	inner.queue_free()
+	main._retreat()
+	await _wait(0.4)
+
 	# Retreat resets everything. This time the host stands right at a doorway's inner edge when the gates drop.
 	i = await _enter(site)
 	me = _me()
@@ -296,19 +338,15 @@ func _host_test() -> void:
 	await _wait(0.5)
 	_check(ch._sealed.is_empty() and ch._runs.is_empty() and ch._gates.is_empty(), "retreat resets challenge state")
 
-	# Region 1+: more waves, two-buff elites.
-	var site2 := _find_site(2)
-	if site2.is_empty():
-		site2 = _find_site(1)
-	_check(not site2.is_empty(), "found a later-region level with a challenge room")
-	if site2.is_empty():
-		return
+	# Later turns: more waves, two-buff elites (the region does not matter any more: same region-0 site).
+	var site2 := _find_site(0)
+	main.run_turn = 9
 	i = await _enter(site2)
 	me = _me()
 	me.global_position = arena.room_center(i)
 	await _wait(0.3)
-	var region: int = main.level_layout.region
-	_check(ch._runs.has(i) and ch._runs[i].waves == mini(3 + region, 5), "region %d: %d waves" % [region, mini(3 + region, 5)])
+	var region: int = main.run_turn
+	_check(ch._runs.has(i) and ch._runs[i].waves == 5, "turn %d: 5 waves" % region)
 	var twos := 0
 	var total := 0
 	var ok := true
@@ -327,10 +365,11 @@ func _host_test() -> void:
 		budgets.append(spent)
 		_kill(wave)
 		await _wait(CHALLENGE.WAVE_GAP + 0.6)
-	_check(ok, "region %d elites: stats and glow ok (%d enemies)" % [region, total])
-	_check(twos > 0, "region %d: some elites have two buffs (%d of %d)" % [region, twos, total])
+	_check(ok, "turn %d elites: stats and glow ok (%d enemies)" % [region, total])
+	_check(twos > 0, "turn %d: some elites have two buffs (%d of %d)" % [region, twos, total])
 	_check(budgets[budgets.size() - 1] > budgets[0], "wave size grows: %s threat per wave" % [budgets])
-	_check(ch.results.get(i) == "complete" and main.rooms.is_cleared(i), "region %d challenge completed" % region)
+	_check(ch.results.get(i) == "complete" and main.rooms.is_cleared(i), "turn %d challenge completed" % region)
+	main.run_turn = 0
 
 
 # ---------------------------------------------------------------- host + guest
@@ -343,6 +382,7 @@ func _serve() -> void:
 	await _wait(0.3)
 	var ch: Node = main.challenge
 	ch.elite_chance_override = 1.0
+	main.run_turn = 5
 	var site := _find_site(1)
 	var i: int = await _enter(site)
 	var me := _me()
@@ -351,6 +391,7 @@ func _serve() -> void:
 	_check(ch.is_sealed(i), "host sealed the room before the guest joined")
 	var t := 0.0
 	while main.players.get_child_count() < 2 and t < 30.0:
+		me.hp = me.max_hp  # the elites must not down the host while the guest is still connecting
 		await _wait(0.25)
 		t += 0.25
 	_check(main.players.get_child_count() == 2, "guest joined")

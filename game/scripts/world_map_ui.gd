@@ -1,10 +1,13 @@
 extends Control
+signal lobby_ready_requested
+signal lobby_close_requested
 ## Campaign map screen, drawn in code to match the brainstorm reference artboard
 ## (prototypes/world-map-canvas/Generator.dc.html: parchment kingdom, hatched regions, river,
 ## mountains, compass, shield / skull / crown site icons, Cinzel + IM Fell English lettering).
 ## The map is drawn in the artboard's own 1040 x 900 units, scaled to fit.
 ## Everyone sees the same map and the party's route; only the host picks the next site (Travel).
 ## main.gd feeds it (show_run) and listens to travel_requested / abandon_requested.
+## The panel shows the run's turn (main.run_turn, set in `turn` before show_run): every site entered costs one.
 
 signal travel_requested(node_id: int)
 signal abandon_requested
@@ -13,6 +16,8 @@ const WORLD_MAP := preload("res://scripts/world_map.gd")
 const LEVEL_GEN := preload("res://scripts/level_gen.gd")
 const ART := Vector2(1040, 900)   # artboard size (map units)
 const PANEL_W := 400.0
+const LOBBY_MAP_MARGIN := 12.0
+const LOBBY_FOOTER_HEIGHT := 54.0
 
 # Palette (from the artboard)
 const INK := Color("#2b2118")
@@ -47,10 +52,12 @@ const ICON_RADIUS := {0: 20.0, 6: 21.0, 7: 36.0, 8: 20.0}  # by Site type; other
 
 var map: Dictionary = {}
 var run_seed := 0
+var game_mode := "campaign"
 var visited: Array = []
 var current := 0
 var is_host := false
 var players := 1
+var turn := 0                     # main.run_turn: sites entered this run
 
 var _hover := -1
 var _selected := -1
@@ -70,10 +77,19 @@ var _border_east: PackedVector2Array
 var _river: PackedVector2Array
 # Panel
 var _status: Label
+var _panel: PanelContainer
+var _turn: Label
+var _turn_note: Label
 var _summary: VBoxContainer
 var _info: Label
 var _travel: Button
 var _abandon: Button
+var _legend: GridContainer
+var _lobby_ready: Button
+var _lobby_close: Button
+var _lobby_actions: HBoxContainer
+var _lobby_mode := ""
+var _lobby_top_inset := 0.0
 
 
 func _ready() -> void:
@@ -94,10 +110,32 @@ func _ready() -> void:
 	_border_east = _path(BORDER_EAST)[0]
 	_river = _path(RIVER)[0]
 	_build_panel()
+	_lobby_actions = HBoxContainer.new()
+	_lobby_actions.theme = _panel.theme
+	_lobby_actions.add_theme_constant_override("separation", 10)
+	add_child(_lobby_actions)
+	_lobby_actions.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_lobby_actions.offset_left = -175.0
+	_lobby_actions.offset_right = 175.0
+	_lobby_actions.offset_top = -46.0
+	_lobby_actions.offset_bottom = -10.0
+	_lobby_actions.hide()
+	_lobby_ready = Button.new()
+	_lobby_ready.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_ready.theme = _panel.theme
+	_lobby_ready.pressed.connect(func() -> void: lobby_ready_requested.emit())
+	_lobby_actions.add_child(_lobby_ready)
+	_lobby_close = Button.new()
+	_lobby_close.text = "Close"
+	_lobby_close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_lobby_close.pressed.connect(func() -> void: lobby_close_requested.emit())
+	_lobby_actions.add_child(_lobby_close)
+	get_viewport().size_changed.connect(_fit_lobby_popup)
 
 
 func _build_panel() -> void:
 	var panel := PanelContainer.new()
+	_panel = panel
 	panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 	panel.offset_left = -PANEL_W
 	var sb := StyleBoxFlat.new()
@@ -120,6 +158,26 @@ func _build_panel() -> void:
 	head.add_child(_text("Choose the road", _cinzel, 24, Color("#f3e6c4")))
 	_status = _text("", _sans, 15, PANEL_MUTED)
 	head.add_child(_status)
+	var turn_box := PanelContainer.new()
+	var tb := StyleBoxFlat.new()
+	tb.bg_color = BOX_BG
+	tb.border_color = PANEL_BORDER
+	tb.border_width_left = 3
+	tb.set_corner_radius_all(6)
+	tb.content_margin_left = 12
+	tb.content_margin_right = 12
+	tb.content_margin_top = 8
+	tb.content_margin_bottom = 8
+	turn_box.add_theme_stylebox_override("panel", tb)
+	box.add_child(turn_box)
+	var turn_v := VBoxContainer.new()
+	turn_v.add_theme_constant_override("separation", 2)
+	turn_box.add_child(turn_v)
+	_turn = _text("Turn 0", _cinzel, 18, GOLD_LIGHT)
+	turn_v.add_child(_turn)
+	_turn_note = _text("Each site you enter costs a turn, and the dungeon grows stronger every turn. Running away from a level still spends it.",
+		_sans, 14, PANEL_MUTED)
+	turn_v.add_child(_turn_note)
 	box.add_child(_text("This run", _cinzel, 13, PANEL_HEAD))
 	_summary = VBoxContainer.new()
 	_summary.add_theme_constant_override("separation", 6)
@@ -150,6 +208,7 @@ func _build_panel() -> void:
 	sep.add_theme_color_override("separator", Color("#4a3a2c"))
 	box.add_child(sep)
 	var legend := GridContainer.new()
+	_legend = legend
 	legend.columns = 2
 	legend.add_theme_constant_override("h_separation", 10)
 	legend.add_theme_constant_override("v_separation", 4)
@@ -198,17 +257,58 @@ func _text(s: String, font: Font, font_size: int, color: Color) -> Label:
 	return l
 
 
-func show_run(seed_value: int, visited_ids: Array, current_id: int, host: bool, party: int) -> void:
-	if seed_value != run_seed or map.is_empty():
-		map = WORLD_MAP.generate(seed_value)
+func show_run(seed_value: int, visited_ids: Array, current_id: int, host: bool, party: int, mode := "campaign") -> void:
+	_lobby_mode = ""
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_panel.show()
+	_lobby_actions.hide()
+	_show_map(seed_value, visited_ids, current_id, host, party, mode)
+
+
+func show_lobby(seed_value: int, mode: String, top_inset: float) -> void:
+	_lobby_mode = mode
+	_lobby_top_inset = top_inset
+	_panel.hide()
+	_lobby_actions.show()
+	_fit_lobby_popup()
+	_show_map(seed_value, [0], 0, false, 1, mode)
+
+
+func _fit_lobby_popup() -> void:
+	if _lobby_mode.is_empty():
+		return
+	var padding := Vector2(2.0 * LOBBY_MAP_MARGIN, 2.0 * LOBBY_MAP_MARGIN + LOBBY_FOOTER_HEIGHT)
+	var viewport_size := get_viewport_rect().size
+	var available := viewport_size * 0.82
+	available.y = minf(available.y, viewport_size.y - 2.0 * _lobby_top_inset)
+	available -= padding
+	var art_scale := clampf(minf(available.x / ART.x, available.y / ART.y), 0.0, 0.68)
+	var popup_size := ART * art_scale + padding
+	set_anchors_preset(Control.PRESET_CENTER)
+	offset_left = -popup_size.x / 2.0
+	offset_right = popup_size.x / 2.0
+	offset_top = -popup_size.y / 2.0
+	offset_bottom = popup_size.y / 2.0
+	queue_redraw()
+
+
+func set_lobby_ready(ready: bool, countdown: int) -> void:
+	_lobby_ready.text = "Cancel ready (%d)" % countdown if countdown > 0 else ("Cancel ready" if ready else "Ready")
+
+
+func _show_map(seed_value: int, visited_ids: Array, current_id: int, host: bool, party: int, mode: String) -> void:
+	if seed_value != run_seed or map.is_empty() or game_mode != mode:
+		map = WORLD_MAP.generate_for_mode(seed_value, mode)
+	game_mode = mode
 	run_seed = seed_value
 	visited = visited_ids
 	current = current_id
 	is_host = host
 	players = party
+	_hover = -1
 	_selected = -1
 	var next := _reachable()
-	if next.size() == 1:
+	if _lobby_mode.is_empty() and next.size() == 1:
 		_selected = next[0]
 	_refresh_panel()
 	queue_redraw()
@@ -229,12 +329,19 @@ func _reachable() -> Array[int]:
 # ---------------------------------------------------------------- layout / input
 
 func _scale() -> float:
-	return minf((size.x - PANEL_W) / ART.x, size.y / ART.y)
+	var avail := _map_area()
+	return minf(avail.x / ART.x, avail.y / ART.y)
 
 
 func _offset() -> Vector2:
-	var avail := Vector2(size.x - PANEL_W, size.y)
-	return (avail - ART * _scale()) / 2.0
+	var margin := 0.0 if _lobby_mode.is_empty() else LOBBY_MAP_MARGIN
+	return Vector2(margin, margin) + (_map_area() - ART * _scale()) / 2.0
+
+
+func _map_area() -> Vector2:
+	if _lobby_mode.is_empty():
+		return Vector2(size.x - PANEL_W, size.y)
+	return size - Vector2(2.0 * LOBBY_MAP_MARGIN, 2.0 * LOBBY_MAP_MARGIN + LOBBY_FOOTER_HEIGHT)
 
 
 func _to_screen(p: Vector2) -> Vector2:
@@ -256,6 +363,8 @@ func _node_at(screen: Vector2) -> int:
 
 
 func _gui_input(event: InputEvent) -> void:
+	if not _lobby_mode.is_empty():
+		return
 	if event is InputEventMouseMotion:
 		var h := _node_at(event.position)
 		if h != _hover:
@@ -272,14 +381,21 @@ func _gui_input(event: InputEvent) -> void:
 # ---------------------------------------------------------------- panel text
 
 func _refresh_panel() -> void:
-	if _info == null or map.is_empty():
+	if _info == null or map.is_empty() or not _lobby_mode.is_empty():
 		return
 	var next := _reachable()
 	_travel.visible = is_host
 	_abandon.visible = is_host
 	_travel.disabled = not (_selected in next)
+	_turn.text = "Turn %d" % turn
+	for i in _legend.get_child_count():
+		_legend.get_child(i).visible = game_mode != "spy" or i in [0, 1, 8, 9]
 	if next.is_empty():
 		_status.text = "The kingdom is retaken!"
+	elif game_mode == "spy":
+		_status.text = "Demon King's Spy: 3 levels, one per region. Two larger dungeons, then a short approach to the final boss."
+		if not is_host:
+			_status.text += " The host chooses when to travel."
 	elif is_host:
 		_status.text = "Pick a site with a gold ring, then travel. Regions and strongholds stay; sites, routes and rooms roll from the seed."
 	else:
@@ -300,7 +416,10 @@ func _refresh_panel() -> void:
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_l.autowrap_mode = TextServer.AUTOWRAP_OFF
 		row.add_child(name_l)
-		var r := _text("%d sites · %s · %d mystery" % [sites, "final boss" if ri == 2 else "mini boss", mystery], _sans, 14, PANEL_MUTED)
+		var summary := "1 final level" if ri == 2 else "1 level"
+		if game_mode != "spy":
+			summary = "%d sites · %s · %d mystery" % [sites, "final boss" if ri == 2 else "mini boss", mystery]
+		var r := _text(summary, _sans, 14, PANEL_MUTED)
 		r.autowrap_mode = TextServer.AUTOWRAP_OFF
 		row.add_child(r)
 		_summary.add_child(row)
@@ -333,7 +452,7 @@ func site_description(id: int) -> String:
 		lines.append("Reachable from here.")
 	var kind := WORLD_MAP.level_kind(n.type)
 	if kind >= 0 and n.type != WORLD_MAP.Site.MYSTERY:
-		var layout := LEVEL_GEN.generate(WORLD_MAP.site_seed(run_seed, id), kind, n.region)
+		var layout := LEVEL_GEN.generate(WORLD_MAP.site_seed(run_seed, id), kind, n.region, game_mode)
 		lines.append("")
 		lines.append("%s · %d areas · ~%d min" % [LEVEL_GEN.KIND_NAMES[kind], layout.chunks.size(), roundi(LEVEL_GEN.estimated_minutes(layout))])
 		var path: Array[String] = []
@@ -358,6 +477,8 @@ func site_description(id: int) -> String:
 
 func _draw() -> void:
 	draw_rect(Rect2(Vector2.ZERO, size), PANEL_BG)
+	if not _lobby_mode.is_empty():
+		draw_rect(Rect2(Vector2.ONE, size - Vector2(2, 2)), PANEL_BORDER, false, 2.0)
 	if map.is_empty():
 		return
 	var base := Transform2D(0.0, Vector2.ONE * _scale(), 0.0, _offset())
@@ -387,7 +508,9 @@ func _draw() -> void:
 	_compass(Vector2(985, 845))
 	# Lettering.
 	_label(_cinzel, "The Fallen Kingdom of Valdren", Vector2(28, 24), 34, INK)
-	_label(_fell, "Run seed “%d” · %d sites this run" % [run_seed, map.nodes.size()], Vector2(28, 64), 18, INK_SOFT)
+	if _lobby_mode.is_empty():
+		var run_label := "Demon King's Spy · 3 levels · Seed %d" % run_seed if game_mode == "spy" else "Run seed “%d” · %d sites this run" % [run_seed, map.nodes.size()]
+		_label(_fell, run_label, Vector2(28, 64), 18, INK_SOFT)
 	for r in REGION_LABELS:
 		_label(_fell, r[2], Vector2(r[0], r[1]), 26, INK)
 		_label(_fell, r[3], Vector2(r[0], r[1] + 29), 15, CHAPTER)

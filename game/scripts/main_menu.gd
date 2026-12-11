@@ -8,6 +8,7 @@ signal join_requested(address: String, player_name: String)
 
 const S := preload("res://scripts/menu_style.gd")
 const CHARACTER_PREVIEW := preload("res://scripts/character_preview.gd")
+const KEYBIND_SETTINGS := preload("res://scripts/keybind_settings.gd")
 
 const ARCH := Rect2(120, 100, 440, 540)
 const FLOOR_Y := 650.0
@@ -23,6 +24,7 @@ var status: Label
 var name_edit: LineEdit
 var address_edit: LineEdit
 var _preview: SubViewportContainer
+var _settings: Control
 var _nav := {}             # mode -> Button
 var _card: PanelContainer
 var _card_title: Label
@@ -60,11 +62,8 @@ func _ready() -> void:
 	add_child(nav)
 	_nav["campaign"] = _nav_button(nav, "Campaign", func() -> void: choose("campaign"))
 	_nav["spy"] = _nav_button(nav, "Demon King's Spy", func() -> void: choose("spy"), true)
-	_nav["practice"] = _nav_button(nav, "Practice room", func() -> void: choose("practice"))
-	var settings := _nav_button(nav, "Settings", func() -> void: pass)
-	settings.disabled = true
-	settings.tooltip_text = "Coming later"
-	_nav_button(nav, "Quit", func() -> void: get_tree().quit())
+	_nav_button(nav, "Settings", func() -> void: _settings.open())
+	_nav_button(nav, "Quit", Net.request_quit)
 
 	_hint = S.label(self, "Choose a mode to create or join a lobby.", S.fell(), 22, MUTED_HINT)
 	_hint.position = Vector2(1140, 310)
@@ -112,6 +111,8 @@ func _ready() -> void:
 	status.position = Vector2(1120, 840)
 	var foot := S.label(self, "You pick your hero in the lobby.", S.sans(), 15, S.DIM)
 	foot.position = Vector2(26, 860)
+	_settings = KEYBIND_SETTINGS.new()
+	add_child(_settings)
 
 const MUTED_HINT := Color("b8a684")
 

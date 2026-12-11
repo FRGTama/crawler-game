@@ -3,12 +3,14 @@ extends SceneTree
 ## (this same script with --guest) that joins it; the two talk through a tiny RPC bridge node.
 ## godot --headless -s res://tools/revive_test.gd -- --port=7784
 ## Covers: downed instead of dead, enemies ignore downed players, rooms ignore them, hold-E revive (cancel,
-## progress, invulnerability), a guest reviving the host, skeleton after the window, revive shrine with
-## costs, Phoenix Feather on a teammate (E on a skeleton, F on a downed one), solo feather auto-revive,
+## progress, invulnerability), a guest reviving the host, skeleton after the window, the sacrificial altar
+## (HP-only cost, refusal at 0 HP, rising in front of the altar, shared cost, pulse on every peer), Phoenix
+## Feather on a teammate (E on a skeleton, F on a downed one), solo feather auto-revive,
 ## party wipe -> retreat -> everyone back up, next level full HP, practice room still respawns.
 
 const WORLD_MAP := preload("res://scripts/world_map.gd")
 const LEVEL_GEN := preload("res://scripts/level_gen.gd")
+const ALTAR := preload("res://scripts/altar.gd")
 const BRIDGE_SRC := """extends Node
 var handler: Callable
 @rpc("any_peer", "call_remote", "reliable")
@@ -109,7 +111,8 @@ func _guest_cmd(c: String, args: Array, _from: int) -> void:
 				d = {"down_state": who.down_state, "hp": who.hp, "max_hp": who.max_hp, "mana": who.mana,
 					"max_mana": who.max_mana, "pos": who.global_position, "tag": who._down_tag.text,
 					"tag_visible": who._down_tag.visible, "bones": who._bones != null,
-					"visual": who.get_node("Visual").visible, "state": main.state, "window": main.revive.revive_window}
+					"visual": who.get_node("Visual").visible, "state": main.state, "window": main.revive.revive_window,
+					"pulses": main.revive.pulses}
 			bridge.cmd.rpc_id(1, "query", [d])
 		"revive_hold":
 			var t: Node3D = main.players.get_node_or_null(str(args[0]))
@@ -375,44 +378,85 @@ func _test_shrine() -> void:
 	if shrines.is_empty():
 		return
 	var altar: Vector3 = main.arena.shrine_pos(shrines[0])
+	var altar_node: Node3D = ALTAR.nearest(self, altar)
+	_check(altar_node != null and altar_node.global_position.distance_to(altar) < 0.1 and altar_node.has_method("play_pulse"),
+		"the shrine area has the sacrificial altar node")
 	h.global_position = altar
 	h.hp = h.max_hp
-	h.mana = 10.0
+	h.mana = 37.0
 	await _wait(0.1)
-	_check(rv.prompt(h).begins_with("[E]  Revive shrine"), "shrine prompt: '%s'" % rv.prompt(h))
-	_check(not rv.shrine_raise(h, guest_id), "not enough mana: the shrine refuses")
+	var cost: int = rv.shrine_cost(h)
+	_check(cost == roundi(h.max_hp * rv.SHRINE_HP_COST), "the sacrifice costs %d%% of max HP (%d)" % [int(rv.SHRINE_HP_COST * 100), cost])
+	_check(rv.prompt(h).begins_with("[E]  Sacrificial altar: sacrifice 40% HP"), "altar prompt: '%s'" % rv.prompt(h))
+	# Refused when it would take the reviver to 0 HP.
+	h.hp = cost
+	_check(not rv.shrine_raise(h, guest_id) and rv.last_refusal.contains("would kill you"), "would drop to 0 HP: refused ('%s')" % rv.last_refusal)
+	_check(rv.prompt(h).contains("would kill you"), "the prompt says why: '%s'" % rv.prompt(h))
 	rv.interact(h)
 	_check(rv.is_shrine_open() and main.ui_blockers.has(rv.SHRINE_UI), "E at the altar opens the picker")
-	h.mana = h.max_mana
 	await _wait(0.3)
-	var btn: Button = null
-	for b in rv._shrine_list.get_children():
-		if not b.is_queued_for_deletion():
-			btn = b
-	_check(btn != null and not btn.disabled and btn.text.contains("skeleton"), "picker lists the skeleton guest: '%s'" % (btn.text if btn else ""))
+	var btn := _shrine_button()
+	_check(btn != null and btn.disabled and rv._shrine_info.text.contains("would kill you"), "picker: button disabled, reason shown")
+	h.hp = h.max_hp
+	await _wait(0.35)
+	btn = _shrine_button()
+	_check(btn != null and not btn.disabled and btn.text.begins_with("Sacrifice 40% HP to raise") and btn.text.contains("skeleton"),
+		"picker lists the skeleton guest: '%s'" % (btn.text if btn else ""))
+	var far: float = g.global_position.distance_to(altar)
+	var pulses0: int = rv.pulses
+	var q0 := await _query()
 	var t0 := Time.get_ticks_msec()
 	if btn:
 		btn.pressed.emit()
 	var ok := await _until(func() -> bool: return g.down_state == 0, 3.0)
-	var secs := (Time.get_ticks_msec() - t0) / 1000.0
+	await _wait(0.2)
 	var q := await _query()
-	_check(ok and q.get("hp", -1) == roundi(q.get("max_hp", 100) * rv.SHRINE_HP), "shrine raised the guest with %d HP" % g.hp)
-	_check(Vector3(q.get("pos", Vector3.ZERO)).distance_to(altar + rv.SHRINE_RAISE_OFFSET) < 2.5, "raised next to the altar")
-	_check(h.hp == h.max_hp - roundi(h.max_hp * rv.SHRINE_HP_COST), "host paid %d%% HP (%d/%d)" % [int(rv.SHRINE_HP_COST * 100), h.hp, h.max_hp])
-	var mana_want: float = h.max_mana * (1.0 - rv.SHRINE_MANA_COST)
-	_check(h.mana >= mana_want - 0.5 and h.mana <= mana_want + h.MANA_REGEN * secs + 1.0, "host paid %d%% mana (%.0f/%.0f)" % [int(rv.SHRINE_MANA_COST * 100), h.mana, h.max_mana])
+	_check(ok and q.get("hp", -1) == roundi(q.get("max_hp", 100) * rv.SHRINE_HP), "the altar raised the guest with %d HP" % g.hp)
+	var pos := Vector3(q.get("pos", Vector3.ZERO))
+	_check(far > 4.0 and pos.distance_to(altar + rv.SHRINE_RAISE_OFFSET) < 1.5 and pos.z > altar.z + 0.6,
+		"raised in front of the altar, not where it fell (%.0f m away before)" % far)
+	_check(h.hp == h.max_hp - cost and h.mana >= 37.0, "host sacrificed %d HP (%d/%d), no mana (%.0f)" % [cost, h.hp, h.max_hp, h.mana])
 	_check(not rv.is_shrine_open() and not main.ui_blockers.has(rv.SHRINE_UI), "picker closed")
-	# HP never drops below 1; a downed (not yet skeleton) teammate works too.
-	await _wait(1.6)
+	_check(rv.pulses == pulses0 + 1 and q.get("pulses", 0) == q0.get("pulses", 0) + 1 and altar_node._pulse_t >= 0.0,
+		"the altar pulsed on the host and the guest")
+	# Longer invulnerability than a hold revive.
+	await _until(func() -> bool: return (Time.get_ticks_msec() - t0) / 1000.0 > g.REVIVE_INVULN + 0.4, 3.0)
+	var hp0: int = g.hp
+	_hit(g, 20)
+	await _wait(0.4)
+	_check(g.hp == hp0, "still invulnerable %.1f s after rising at the altar (hp %d)" % [(Time.get_ticks_msec() - t0) / 1000.0, g.hp])
+	await _wait(rv.SHRINE_INVULN)
+	# Exactly affordable: down to 1 HP. A downed (not yet skeleton) teammate works too.
 	_hit(g)
 	await _until(func() -> bool: return g.down_state == 1, 2.0)
-	h.hp = 10
-	h.mana = h.max_mana
-	_check(rv.shrine_raise(h, guest_id), "shrine on a downed teammate")
+	h.hp = cost + 1
+	_check(rv.shrine_raise(h, guest_id), "the altar raises a downed teammate")
 	ok = await _until(func() -> bool: return g.down_state == 0, 3.0)
-	_check(ok and h.hp == 1, "the shrine leaves the reviver at 1 HP, not 0 (hp %d)" % h.hp)
+	_check(ok and h.hp == 1, "a sacrifice that leaves exactly 1 HP is allowed (hp %d)" % h.hp)
+	# Sharing: a weak reviver with a living teammate in the circle splits the cost.
+	await _wait(0.5)
+	# (the guest still stands where it rose, inside the circle)
+	h.hp = 30  # can't give 40 alone, can give 20
+	var gq := await _query()
+	gq = await _query()
+	var plan: Dictionary = rv.sacrifice_plan(h, altar)
+	_check(plan.ok and plan.payers.size() == 2 and is_equal_approx(plan.share, rv.SHRINE_HP_COST / 2.0) and rv._cost_text(plan) == "sacrifice 20% HP each (2 at the altar)",
+		"too weak alone + a teammate in the circle: shared, '%s' %s" % [rv._cost_text(plan), plan.why])
+	_check(rv.max_hps.get(guest_id, 0) == gq.get("max_hp", -1) and rv.shrine_cost(g, plan.share) == roundi(gq.get("max_hp", 0) * plan.share),
+		"guest's share uses its own max HP (%d)" % rv.max_hps.get(guest_id, 0))
+	h.hp = 10
+	plan = rv.sacrifice_plan(h, altar)
+	_check(not plan.ok and plan.why.contains("Not enough blood between you"), "both too weak: refused ('%s')" % plan.why)
 	h.hp = h.max_hp
-	await _wait(1.6)
+	await _wait(rv.SHRINE_INVULN)  # the guest's invulnerability from the last raise runs out
+
+
+func _shrine_button() -> Button:
+	var btn: Button = null
+	for b in main.revive._shrine_list.get_children():
+		if not b.is_queued_for_deletion():
+			btn = b
+	return btn
 
 
 func _test_feather() -> void:

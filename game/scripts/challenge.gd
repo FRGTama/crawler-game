@@ -1,10 +1,12 @@
 extends Node
-## Challenge rooms and elites (child "Challenge" of Main).
-## Walking into a "challenge" room (the big rubble rooms) seals it: gates drop into every doorway on
-## every peer (players inside can't leave, players outside can't get in, enemy pathing treats the
-## doorways as solid). The players inside at that moment are the participants. The host then sends
-## WAVES mob waves (budget from level_gen.threat_budget for the participants, growing each wave, elites
-## more likely later in the run). Clearing the last wave opens the gates and drops a per-participant
+## Challenge areas and elites (child "Challenge" of Main).
+## Walking into a "challenge" area (the big rubble areas) seals it: gates rise over every opening on every
+## peer, one gate piece per opening tile (wide openings get wide gates), one collision body per opening
+## (players inside can't leave, players outside can't get in, enemy pathing treats the openings as solid).
+## Each peer nudges its own player off the gate line (participants inwards, everyone else outwards), so
+## nobody ends up stuck inside a gate. The players inside at that moment are the participants. The host
+## then sends waves (BASE_WAVES + turn / TURNS_PER_WAVE, max MAX_WAVES; budget from level_gen.threat_budget
+## for the participants and main.run_turn, growing each wave; elites more likely every turn). Clearing the last wave opens the gates and drops a per-participant
 ## chest in the middle. If every participant is down (or gone) for FAIL_DELAY seconds the challenge
 ## fails: the remaining wave is removed, the gates open, no chest, and the room is finished anyway
 ## (finish_room) so it never blocks the level. It can't be retried.
@@ -15,27 +17,31 @@ extends Node
 ##   handles(c) -> bool     host: true for "challenge" chunks (rooms.gd defers their clear and calls start)
 ##   start(c, inside)       host: party walked in
 ##   is_sealed(i), participants_of(i)   every peer
-##   roll_elite(rng, region, visited) -> int   static: elite bits for normal-room spawns (rooms.gd may call it)
+##   roll_elite(rng, turn) -> int   static: elite bits for normal-area spawns (rooms.gd calls it)
+##   elite_chance(turn), elite_buffs(rng, turn), wave_count(turn)   static
+## Wave spawn RNG mixes in main.run_turn: same turn -> same waves, a later visit -> new mobs.
 ##   reset(), sync_to(peer_id)
 
 const ENEMY := preload("res://scripts/enemy.gd")
 const LEVEL_GEN := preload("res://scripts/level_gen.gd")
 const DUNGEON := "res://assets/kaykit/dungeon/%s.glb"
 
-const BASE_WAVES := 3              # waves = BASE_WAVES + region index, capped at MAX_WAVES
+const BASE_WAVES := 3              # waves = BASE_WAVES + turn / TURNS_PER_WAVE, capped at MAX_WAVES
+const TURNS_PER_WAVE := 4          # turn 0-3: 3 waves, 4-7: 4, 8+: 5
 const MAX_WAVES := 5
 const WAVE_GROWTH := 0.25          # each wave's budget is +25% over the previous one's base
 const MIN_WAVE_BUDGET := 4         # at least two minions per wave
 const WAVE_GAP := 2.5              # seconds between a wave dying and the next one rising
 const FAIL_DELAY := 3.0            # every participant down (or out of the room) this long = failed
 const SPAWN_AWAY := 7.0            # wave spawns keep this far from the participants (m)
-const ELITE_BASE := 0.08           # challenge elite chance: base + per region + per visited site, capped
-const ELITE_PER_REGION := 0.05
-const ELITE_PER_SITE := 0.015
+const ELITE_BASE := 0.08           # challenge elite chance: base + per turn, capped (turn 10: 33%)
+const ELITE_PER_TURN := 0.025
 const ELITE_MAX := 0.5
-const TWO_BUFF_CHANCE := 0.25      # from region index 1: chance an elite rolls two buffs
-const ELITE_CHANCE_NORMAL := 0.05  # roll_elite() for normal rooms (region index >= 1 only), rooms.gd spawn_chunk
-const ELITE_NORMAL_MIN_REGION := 1
+const TWO_BUFF_CHANCE := 0.25      # from turn TWO_BUFF_MIN_TURN: chance an elite rolls two buffs
+const TWO_BUFF_MIN_TURN := 4
+const ELITE_CHANCE_NORMAL := 0.05  # roll_elite() for normal areas, from turn ELITE_NORMAL_MIN_TURN on (rooms.gd spawn_chunk)
+const ELITE_NORMAL_MIN_TURN := 4
+const GATE_CLEAR := 1.1            # m: players are nudged this far off a gate line when it rises (half gate + body + margin)
 const ELITE_MYTHIC_CHANCE := 0.03  # an elite's death drops a one-time "elite" chest (mythical relic pool)
 const GATE_PIECE := "wall_gated"   # 4 m wide, 4 m tall, 1 m deep, built along x
 const GATE_LOW_SCALE := 0.3        # south / east (camera side) gates are squashed so they never hide players
@@ -93,14 +99,24 @@ func participants_of(i: int) -> Array:
 	return _sealed.get(i, []).duplicate()
 
 
-## Elite chance in challenge rooms: grows with the region and with every site visited this run.
-static func elite_chance(region: int, visited_count: int) -> float:
-	return minf(ELITE_BASE + ELITE_PER_REGION * region + ELITE_PER_SITE * visited_count, ELITE_MAX)
+## Elite chance in challenge areas: grows with every turn of the run (main.run_turn).
+static func elite_chance(turn: int) -> float:
+	return minf(ELITE_BASE + ELITE_PER_TURN * maxi(turn, 0), ELITE_MAX)
 
 
-## Random elite buff bits: one buff, or two different ones from region index 1 (TWO_BUFF_CHANCE).
-static func elite_buffs(rng: RandomNumberGenerator, region: int) -> int:
-	var n := 2 if region >= 1 and rng.randf() < TWO_BUFF_CHANCE else 1
+## Number of waves in a challenge area at this turn.
+static func wave_count(turn: int) -> int:
+	return mini(BASE_WAVES + maxi(turn, 0) / TURNS_PER_WAVE, MAX_WAVES)
+
+
+## Wave spawn RNG seed: same level, area, wave and turn -> same mobs; a later visit rerolls them.
+static func wave_seed(level_seed: int, i: int, wave: int, turn: int) -> int:
+	return hash([level_seed, i, "challenge", wave, turn])
+
+
+## Random elite buff bits: one buff, or two different ones from turn TWO_BUFF_MIN_TURN (TWO_BUFF_CHANCE).
+static func elite_buffs(rng: RandomNumberGenerator, turn: int) -> int:
+	var n := 2 if turn >= TWO_BUFF_MIN_TURN and rng.randf() < TWO_BUFF_CHANCE else 1
 	var pool: Array = ENEMY.ELITE_BUFFS.duplicate()
 	var bits := 0
 	for k in n:
@@ -110,12 +126,12 @@ static func elite_buffs(rng: RandomNumberGenerator, region: int) -> int:
 	return bits
 
 
-## Elite roll for a normal room's spawn (not challenge waves): ELITE_CHANCE_NORMAL from region index
-## ELITE_NORMAL_MIN_REGION on, else 0. rooms.gd can pass the result to spawn_enemy's setup (e.elite = ...).
-static func roll_elite(rng: RandomNumberGenerator, region: int, _visited: Array) -> int:
-	if region < ELITE_NORMAL_MIN_REGION or rng.randf() >= ELITE_CHANCE_NORMAL:
+## Elite roll for a normal area's spawn (not challenge waves): ELITE_CHANCE_NORMAL from turn
+## ELITE_NORMAL_MIN_TURN on, else 0. rooms.gd passes the result to spawn_enemy's setup (e.elite = ...).
+static func roll_elite(rng: RandomNumberGenerator, turn: int) -> int:
+	if turn < ELITE_NORMAL_MIN_TURN or rng.randf() >= ELITE_CHANCE_NORMAL:
 		return 0
-	return elite_buffs(rng, region)
+	return elite_buffs(rng, turn)
 
 
 # ---------------------------------------------------------------- host: running a challenge
@@ -131,9 +147,8 @@ func start(c: Dictionary, inside: Array) -> void:
 		main.rooms.finish_room(i)
 		return
 	participants.sort()
-	var region: int = main.level_layout.region
-	_runs[i] = {"participants": participants, "wave": 0, "waves": mini(BASE_WAVES + region, MAX_WAVES),
-		"enemies": [], "next_t": WAVE_GAP, "fail_t": 0.0}
+	_runs[i] = {"participants": participants, "wave": 0, "waves": wave_count(main.run_turn),
+		"enemies": [], "next_t": WAVE_GAP, "fail_t": 0.0, "turn": main.run_turn}
 	_set_sealed.rpc(i, true, participants)
 	_spawn_wave(i)
 
@@ -180,8 +195,8 @@ func _spawn_wave(i: int) -> void:
 	run.wave += 1
 	run.next_t = WAVE_GAP
 	var c: Dictionary = main.level_layout.chunks[i]
-	var region: int = main.level_layout.region
-	var base: int = LEVEL_GEN.threat_budget(c.threat, region, run.participants.size())
+	var turn: int = run.turn
+	var base: int = main.rooms.budget_for(c)
 	var budget := maxi(int(round(base * (1.0 + WAVE_GROWTH * (run.wave - 1)))), MIN_WAVE_BUDGET)
 	var away: Array = []
 	for id: int in run.participants:
@@ -194,8 +209,8 @@ func _spawn_wave(i: int) -> void:
 	if points.is_empty():
 		points = main.arena.room_spawn_points(i, [], 0.0)
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([main.level_seed, i, "challenge", run.wave])
-	var chance := elite_chance(region, main.run_visited.size()) if elite_chance_override < 0.0 else elite_chance_override
+	rng.seed = wave_seed(main.level_seed, i, run.wave, turn)
+	var chance := elite_chance(turn) if elite_chance_override < 0.0 else elite_chance_override
 	var n := 0
 	while budget >= 2 and not points.is_empty():
 		var kind := rng.randi() % 3
@@ -203,7 +218,7 @@ func _spawn_wave(i: int) -> void:
 		if price > budget:
 			kind = 0
 			price = 2
-		var buffs := elite_buffs(rng, region) if rng.randf() < chance else 0
+		var buffs := elite_buffs(rng, turn) if rng.randf() < chance else 0
 		var p: Vector3 = points[rng.randi() % points.size()]
 		points.erase(p)
 		var e: Node3D = main.spawn_enemy(kind, main.arena.free_point_near(p, n, 0.9), func(en: Node3D) -> void:
@@ -224,7 +239,7 @@ func _complete(i: int) -> void:
 	_set_sealed.rpc(i, false, [])
 	main._announce.rpc("Challenge complete! The gates open")
 	if main.loot and main.loot.has_method("spawn_chest"):
-		main.loot.spawn_chest(main.arena.room_center(i), "challenge", true, run.participants)
+		main.loot.spawn_chest(main.arena.room_center(i), "challenge", true, run.participants, main.rooms.budget_for(main.level_layout.chunks[i]), i)
 	main.rooms.finish_room(i)
 
 
@@ -252,7 +267,7 @@ func _on_enemy_died(e: Node3D) -> void:
 
 # ---------------------------------------------------------------- every peer: gates and HUD
 
-## Host -> everyone: seal (gates up, doorways solid) or unseal room i.
+## Host -> everyone: seal (gates up, opening tiles solid) or unseal area i.
 @rpc("authority", "call_local", "reliable")
 func _set_sealed(i: int, sealed: bool, participants: Array) -> void:
 	var arena: Node = main.arena
@@ -266,6 +281,7 @@ func _set_sealed(i: int, sealed: bool, participants: Array) -> void:
 			return
 		_sealed[i] = participants
 		_build_gates(i)
+		_clear_gates(i, participants)
 		arena.set_tiles_solid(outside, true)
 	else:
 		_sealed.erase(i)
@@ -277,8 +293,8 @@ func _set_sealed(i: int, sealed: bool, participants: Array) -> void:
 	_update_label()
 
 
-## Gate pieces (wall_gated per doorway tile), one collision body per opening (a side of the room) and
-## a red light per opening. Gates sit on the room's edge, like the walls.
+## Gate pieces (wall_gated per opening tile), one collision body and one red light per opening (a contiguous
+## run of opening tiles on one edge line, see arena.room_openings). Gates sit on the area's edge, like walls.
 func _build_gates(i: int) -> void:
 	var arena: Node = main.arena
 	var tile: float = arena.TILE
@@ -293,20 +309,15 @@ func _build_gates(i: int) -> void:
 	glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	glow.albedo_color = Color(GATE_COLOR, 0.35)
-	var sides := {}  # outward direction -> edge midpoints
-	for pair in arena.room_doorways(i):
-		var d: Vector2i = pair[0] - pair[1]
-		var mid: Vector3 = (arena.tile_pos(pair[0]) + arena.tile_pos(pair[1])) / 2.0
-		if not sides.has(d):
-			sides[d] = []
-		sides[d].append(mid)
-	for d: Vector2i in sides:
-		var mids: Array = sides[d]
-		var x_facing := d.x != 0  # opening in an east / west wall: the gate runs along z
+	var k := 0
+	for op: Dictionary in arena.room_openings(i):
+		var d: Vector2i = op.dir
+		var x_facing := d.x != 0  # opening in an east / west edge: the gate runs along z
 		var low := d == Vector2i(0, 1) or d == Vector2i(1, 0)  # south / east: camera side
-		var lo: Vector3 = mids[0]
-		var hi: Vector3 = mids[0]
-		for m: Vector3 in mids:
+		var centre := Vector3.ZERO
+		for pair in op.pairs:
+			var m: Vector3 = (arena.tile_pos(pair[0]) + arena.tile_pos(pair[1])) / 2.0
+			centre += m / op.pairs.size()
 			var g: Node3D = _gate_scene.instantiate()
 			g.position = m
 			g.rotation_degrees.y = 90.0 if x_facing else 0.0
@@ -314,13 +325,11 @@ func _build_gates(i: int) -> void:
 				g.scale.y = GATE_LOW_SCALE
 			root.add_child(g)
 			_overlay(g, glow)
-			lo = Vector3(minf(lo.x, m.x), 0, minf(lo.z, m.z))
-			hi = Vector3(maxf(hi.x, m.x), 0, maxf(hi.z, m.z))
-		var centre := (lo + hi) / 2.0
-		var length := (hi.z - lo.z if x_facing else hi.x - lo.x) + tile
+		var length: float = op.pairs.size() * tile
 		var body := StaticBody3D.new()
-		body.name = "Gate_%d_%d" % [d.x, d.y]
-		body.collision_layer = 1
+		body.name = "Gate_%d" % k
+		k += 1
+		body.collision_layer = 1 | arena.VISION_BLOCKER_LAYER
 		body.collision_mask = 0
 		var shape := CollisionShape3D.new()
 		var box := BoxShape3D.new()
@@ -333,8 +342,8 @@ func _build_gates(i: int) -> void:
 		var light := OmniLight3D.new()
 		light.light_color = GATE_COLOR
 		light.light_energy = 1.8
-		light.omni_range = 6.0
-		light.position = centre + Vector3(0, 1.6, 0) - Vector3(d.x, 0, d.y) * 1.2  # inside the room
+		light.omni_range = 6.0 + length * 0.25
+		light.position = centre + Vector3(0, 1.6, 0) - Vector3(d.x, 0, d.y) * 1.2  # inside the area
 		root.add_child(light)
 	# Gates rise out of the floor.
 	for g in root.get_children():
@@ -342,6 +351,29 @@ func _build_gates(i: int) -> void:
 			var y: float = g.position.y
 			g.position.y = y - 4.0
 			g.create_tween().tween_property(g, "position:y", y, 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+
+
+## Every peer: if the local player stands on a gate line as it rises, nudge them GATE_CLEAR m off it: participants
+## into the area, everyone else out of it (players own their movement, so each peer moves its own).
+func _clear_gates(i: int, participants: Array) -> void:
+	var me: Node3D = main.players.get_node_or_null(str(multiplayer.get_unique_id())) if main.get("players") else null
+	if me == null:
+		return
+	var arena: Node = main.arena
+	var inside: bool = me.name.to_int() in participants
+	for op: Dictionary in arena.room_openings(i):
+		var n := Vector3(op.dir.x, 0, op.dir.y)  # outwards
+		for pair in op.pairs:
+			var edge: Vector3 = (arena.tile_pos(pair[0]) + arena.tile_pos(pair[1])) / 2.0
+			var rel := me.global_position - edge
+			rel.y = 0.0
+			var depth := rel.dot(n)  # > 0: outside the area
+			var lateral := (rel - n * depth).length()
+			if lateral > arena.TILE / 2.0 + 0.5 or absf(depth) >= GATE_CLEAR:
+				continue
+			var want := -GATE_CLEAR if inside else GATE_CLEAR
+			me.global_position += n * (want - depth)
+			return
 
 
 ## Unseal: collision goes at once, the gates sink into the floor and are freed.

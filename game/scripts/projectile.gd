@@ -58,7 +58,7 @@ func _physics_process(delta: float) -> void:
 		var wall := get_world_3d().direct_space_state.intersect_ray(q)
 		if wall:
 			to = wall.position
-		var target := _first_enemy(from, to, st.radius + 0.5)
+		var target := _first_target(from, to, st.radius + 0.5)
 		if target:
 			main.projectile_hit(self, target)
 			return
@@ -74,15 +74,13 @@ func _physics_process(delta: float) -> void:
 			visible = false  # the host removes it shortly
 
 
-## The enemy closest to `from` whose centre is within `reach` of the segment from -> to.
-func _first_enemy(from: Vector3, to: Vector3, reach: float) -> Node3D:
+## The first combatant whose centre is within `reach` of the segment.
+func _first_target(from: Vector3, to: Vector3, reach: float) -> Node3D:
 	var best: Node3D = null
 	var best_t := INF
 	var seg := Vector2(to.x - from.x, to.z - from.z)
 	var len2 := maxf(seg.length_squared(), 0.0001)
-	for e in main.enemies.get_children():
-		if e.is_dying():
-			continue
+	for e in main.combat_targets(shooter):
 		var rel := Vector2(e.global_position.x - from.x, e.global_position.z - from.z)
 		var t := clampf(rel.dot(seg) / len2, 0.0, 1.0)
 		if (rel - seg * t).length() <= reach and t < best_t:
